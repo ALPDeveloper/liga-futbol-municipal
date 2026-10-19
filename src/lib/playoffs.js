@@ -138,7 +138,9 @@ function getSeedRanking(league, competitionId) {
 
 function getHigherSeedWinnerTeamId(teamIds, league, competitionId) {
   const ranking = getSeedRanking(league, competitionId);
-  return [...new Set(teamIds.filter(Boolean))]
+  const teams = [...new Set(teamIds.filter(Boolean))];
+  if (teams.length !== 2 || teams.some((id) => !ranking.has(id))) return "";
+  return teams
     .sort((a, b) => (ranking.get(a) ?? Number.MAX_SAFE_INTEGER) - (ranking.get(b) ?? Number.MAX_SAFE_INTEGER))[0] || "";
 }
 
@@ -152,7 +154,10 @@ function getMatchTieBreakerWinner(match, tieBreaker, league, competitionId) {
 
 export function getPlayoffMatchWinnerTeamId(match, options = {}) {
   if (!["finished", "walkover"].includes(match?.status || "")) return "";
-  const tieBreaker = normalizePlayoffTieBreaker(options.tieBreaker || getTieBreakerForPhase(options.league, match.playoffRound));
+  if (!hasScore(match.homeGoals) || !hasScore(match.awayGoals)) return "";
+  const tieBreaker = match.resolutionType === "higher_seed"
+    ? PLAYOFF_TIE_BREAKERS.HIGHER_SEED
+    : normalizePlayoffTieBreaker(options.tieBreaker || getTieBreakerForPhase(options.league, match.playoffRound));
   return getSideWinner(match, match.homeGoals, match.awayGoals) ||
     getMatchTieBreakerWinner(match, tieBreaker, options.league, options.competitionId || match.competitionId);
 }
@@ -187,11 +192,62 @@ function getTieBreakerForPhase(league, phaseLabel) {
   );
 }
 
+// Small, serializable context shared by the admin form and the referee portal.
+export function getPlayoffSheetContext(league, match) {
+  if (match?.stage !== "playoff") return null;
+  const competitionId = match.competitionId || getDefaultCompetitionId(league);
+  const ranking = getSeedRanking(league, competitionId);
+  const matches = (league.matches || []).filter((item) => (
+    item.stage === "playoff" &&
+    (item.competitionId || getDefaultCompetitionId(league)) === competitionId &&
+    upperText(item.playoffRound) === upperText(match.playoffRound) &&
+    getMatchupKey(item) === getMatchupKey(match)
+  )).sort(sortPlayoffMatches);
+  const previous = matches.filter((item) => item.id !== match.id);
+  const isDecisive = upperText(match.playoffLeg) !== "IDA" &&
+    (!match.playoffLeg || (matches.at(-1)?.id === match.id && previous.length > 0));
+  const previousFinished = previous.every((item) => (
+    ["finished", "walkover"].includes(item.status) && hasScore(item.homeGoals) && hasScore(item.awayGoals)
+  ));
+  const homePosition = ranking.has(match.homeTeamId) ? ranking.get(match.homeTeamId) + 1 : null;
+  const awayPosition = ranking.has(match.awayTeamId) ? ranking.get(match.awayTeamId) + 1 : null;
+  return {
+    tieBreaker: getTieBreakerForPhase(league, match.playoffRound),
+    isDecisive,
+    previousFinished,
+    homePosition,
+    awayPosition,
+    higherSeedTeamId: getHigherSeedWinnerTeamId([match.homeTeamId, match.awayTeamId], league, competitionId),
+    hasPreviousLeg: previous.length > 0,
+    previousHomeGoals: previous.reduce((total, item) => total + Number(item.homeTeamId === match.homeTeamId ? item.homeGoals : item.awayGoals), 0),
+    previousAwayGoals: previous.reduce((total, item) => total + Number(item.homeTeamId === match.awayTeamId ? item.homeGoals : item.awayGoals), 0)
+  };
+}
+
+export function getHigherSeedResolutionError(match, context) {
+  if (!context) return "La mejor posicion en tabla solo aplica en liguilla.";
+  if (!context.isDecisive) return "La mejor posicion en tabla se define en juego unico o en el partido de vuelta.";
+  if (!context.previousFinished) return "Primero captura el resultado del partido de ida.";
+  if (!context.higherSeedTeamId) return "No se encontro la posicion de ambos equipos en la tabla de esta categoria.";
+  if (!hasScore(match.homeGoals) || !hasScore(match.awayGoals)) return "Captura ambos marcadores antes de definir por tabla.";
+  if (Number(match.homeGoals) + context.previousHomeGoals !== Number(match.awayGoals) + context.previousAwayGoals) {
+    return "Para definir por mejor posicion en tabla, el marcador o el global debe estar empatado.";
+  }
+  if ([match.extraTimeHomeGoals, match.extraTimeAwayGoals, match.penaltyHomeGoals, match.penaltyAwayGoals].some(hasScore) ||
+      (match.events || []).some((event) => event.period === "extra_time" && ["goal", "own_goal"].includes(event.type))) {
+    return "La definicion por tabla no se combina con tiempo extra o penales.";
+  }
+  return "";
+}
+
 export function getPlayoffMatchupWinnerTeamId(matches, options = {}) {
   const matchupMatches = [...(matches || [])].sort(sortPlayoffMatches);
   if (!matchupMatches.length) return "";
   if (matchupMatches.some((match) => !["finished", "walkover"].includes(match.status || ""))) return "";
-  const tieBreaker = normalizePlayoffTieBreaker(options.tieBreaker);
+  const decisiveMatch = matchupMatches.at(-1);
+  const tieBreaker = decisiveMatch.resolutionType === "higher_seed"
+    ? PLAYOFF_TIE_BREAKERS.HIGHER_SEED
+    : normalizePlayoffTieBreaker(options.tieBreaker || getTieBreakerForPhase(options.league, decisiveMatch.playoffRound));
   if (matchupMatches.length === 1) return getPlayoffMatchWinnerTeamId(matchupMatches[0], { ...options, tieBreaker });
 
   const scores = new Map();
@@ -213,10 +269,9 @@ export function getPlayoffMatchupWinnerTeamId(matches, options = {}) {
   }
 
   if (tieBreaker === PLAYOFF_TIE_BREAKERS.HIGHER_SEED || tieBreaker === PLAYOFF_TIE_BREAKERS.AWAY_GOALS_HIGHER_SEED) {
-    return getHigherSeedWinnerTeamId([first[0], second[0]], options.league, options.competitionId);
+    return getHigherSeedWinnerTeamId([first[0], second[0]], options.league, options.competitionId || decisiveMatch.competitionId);
   }
 
-  const decisiveMatch = matchupMatches.at(-1);
   return getSideWinner(decisiveMatch, decisiveMatch.extraTimeHomeGoals, decisiveMatch.extraTimeAwayGoals) ||
     getSideWinner(decisiveMatch, decisiveMatch.penaltyHomeGoals, decisiveMatch.penaltyAwayGoals);
 }

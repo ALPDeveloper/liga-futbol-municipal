@@ -73869,3 +73869,29 @@ main.public-league-page.public-view-calendario .schedule-scoreboard.is-live .sch
   background: rgba(8, 47, 73, 0.36);
   color: rgba(221, 232, 241, 0.9);
 }
+
+/* Shared playoff decision in league and referee match sheets. */
+.playoff-table-resolution {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding: 0 12px 16px;
+}
+
+.playoff-table-resolution label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+.playoff-table-resolution select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.playoff-table-resolution p {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.45;
+}

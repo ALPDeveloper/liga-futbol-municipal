@@ -1,3 +1,5 @@
+import PlayoffTableResolution from "./PlayoffTableResolution.jsx";
+import { getHigherSeedResolutionError } from "../lib/playoffs.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import ligatecLogo from "../../assets/ligatec-logo.png";
 import {
@@ -168,6 +170,7 @@ function isRecoverableLiveDraft(draft) {
   if (draft.liveTimer?.timerStatus === LIVE_TIMER_STATUSES.FINISHED) return false;
   const timerStatus = draft.liveTimer?.timerStatus || "";
   return Boolean(
+    draft.resolutionType === "higher_seed" ||
     draft.liveStarted ||
     draft.sessionId ||
     (Array.isArray(draft.events) && draft.events.length) ||
@@ -1637,8 +1640,9 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
   const initialTimerState = createTimerStateFromSources({ draft, serverClock });
   const [homeGoals, setHomeGoals] = useState(draft?.homeGoals ?? serverMetadata.homeGoals ?? match.homeGoals ?? 0);
   const [awayGoals, setAwayGoals] = useState(draft?.awayGoals ?? serverMetadata.awayGoals ?? match.awayGoals ?? 0);
-  const [extraTimeEnabled, setExtraTimeEnabled] = useState(Boolean(draft?.extraTimeEnabled || match.extraTimeHomeGoals !== null || match.extraTimeAwayGoals !== null));
-  const [penaltiesEnabled, setPenaltiesEnabled] = useState(Boolean(draft?.penaltiesEnabled || match.penaltyHomeGoals !== null || match.penaltyAwayGoals !== null));
+  const [higherSeedResolution, setHigherSeedResolution] = useState((draft?.resolutionType ?? serverMetadata.resolutionType ?? match.resolutionType) === "higher_seed");
+  const [extraTimeEnabled, setExtraTimeEnabled] = useState(Boolean(draft?.extraTimeEnabled ?? serverMetadata.extraTimeEnabled ?? (match.extraTimeHomeGoals != null || match.extraTimeAwayGoals != null)));
+  const [penaltiesEnabled, setPenaltiesEnabled] = useState(Boolean(draft?.penaltiesEnabled ?? serverMetadata.penaltiesEnabled ?? (match.penaltyHomeGoals != null || match.penaltyAwayGoals != null)));
   const [extraTimeHomeGoals, setExtraTimeHomeGoals] = useState(draft?.extraTimeHomeGoals ?? match.extraTimeHomeGoals ?? "");
   const [extraTimeAwayGoals, setExtraTimeAwayGoals] = useState(draft?.extraTimeAwayGoals ?? match.extraTimeAwayGoals ?? "");
   const [penaltyHomeGoals, setPenaltyHomeGoals] = useState(draft?.penaltyHomeGoals ?? match.penaltyHomeGoals ?? "");
@@ -1706,6 +1710,7 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
         if (!reportPayload) return;
         setHomeGoals(reportPayload.homeGoals ?? nextReportState.report.homeGoals ?? homeGoals);
         setAwayGoals(reportPayload.awayGoals ?? nextReportState.report.awayGoals ?? awayGoals);
+        setHigherSeedResolution(reportPayload.resolutionType === "higher_seed");
         setExtraTimeEnabled(Boolean(reportPayload.extraTimeEnabled));
         setPenaltiesEnabled(Boolean(reportPayload.penaltiesEnabled));
         setExtraTimeHomeGoals(reportPayload.extraTimeHomeGoals ?? "");
@@ -1801,6 +1806,7 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
         const recovered = localState.draft;
         setHomeGoals(recovered.homeGoals ?? homeGoals);
         setAwayGoals(recovered.awayGoals ?? awayGoals);
+        setHigherSeedResolution(recovered.resolutionType === "higher_seed");
         setExtraTimeEnabled(Boolean(recovered.extraTimeEnabled));
         setPenaltiesEnabled(Boolean(recovered.penaltiesEnabled));
         setExtraTimeHomeGoals(recovered.extraTimeHomeGoals ?? "");
@@ -1938,6 +1944,7 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
   }, [
     homeGoals,
     awayGoals,
+    higherSeedResolution,
     extraTimeEnabled,
     penaltiesEnabled,
     extraTimeHomeGoals,
@@ -2079,12 +2086,13 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
       awayTeamId: match.awayTeamId,
       homeGoals,
       awayGoals,
+      resolutionType: higherSeedResolution && sheetMode === "played" ? "higher_seed" : "normal",
       extraTimeEnabled,
       penaltiesEnabled,
-      extraTimeHomeGoals,
-      extraTimeAwayGoals,
-      penaltyHomeGoals,
-      penaltyAwayGoals,
+      extraTimeHomeGoals: extraTimeEnabled ? extraTimeHomeGoals : "",
+      extraTimeAwayGoals: extraTimeEnabled ? extraTimeAwayGoals : "",
+      penaltyHomeGoals: penaltiesEnabled ? penaltyHomeGoals : "",
+      penaltyAwayGoals: penaltiesEnabled ? penaltyAwayGoals : "",
       sheetMode,
       defaultWinner,
       defaultScore,
@@ -2294,6 +2302,7 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
     setEvents([]);
     setHomeCaptainPin("");
     setAwayCaptainPin("");
+    setHigherSeedResolution(false);
     setEventComposer(null);
     setEventComposerQuery("");
     setEventComposerFilter("all");
@@ -2316,6 +2325,7 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
       || events.length > 0
       || Number(homeGoals || 0) !== Number(match.homeGoals ?? 0)
       || Number(awayGoals || 0) !== Number(match.awayGoals ?? 0)
+      || higherSeedResolution
       || extraTimeEnabled
       || penaltiesEnabled
       || String(extraTimeHomeGoals || "").trim()
@@ -2457,6 +2467,7 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
       metadata: {
         homeGoals: nextStatus.homeGoals ?? homeGoals,
         awayGoals: nextStatus.awayGoals ?? awayGoals,
+        resolutionType: higherSeedResolution && sheetMode === "played" ? "higher_seed" : "normal",
         extraTimeEnabled: nextStatus.extraTimeEnabled ?? extraTimeEnabled,
         penaltiesEnabled: nextStatus.penaltiesEnabled ?? penaltiesEnabled,
         extraTimeHomeGoals: nextStatus.extraTimeHomeGoals ?? extraTimeHomeGoals,
@@ -2559,6 +2570,10 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
   }
 
   function startExtraTime() {
+    if (higherSeedResolution) {
+      setMessage("Cambia la definicion por tabla antes de iniciar tiempo extra.");
+      return;
+    }
     if (!window.confirm("¿Iniciar primer tiempo extra? Usa esta opcion solo para liguilla o finales cuando el reglamento lo indique.")) return;
     setExtraTimeEnabled(true);
     const nextTimer = applyLiveTimer(startLivePeriod(liveTimer, LIVE_PERIODS.EXTRA_TIME_FIRST));
@@ -3127,6 +3142,13 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
       setMessage("Toda tarjeta roja debe tener motivo.");
       return;
     }
+    if (!isDefault && higherSeedResolution) {
+      const error = getHigherSeedResolutionError({ homeGoals, awayGoals, events: cleanEvents }, match.playoffContext);
+      if (error) {
+        setMessage(error);
+        return;
+      }
+    }
     const requiresDigitalSignature = getCaptureMode() === "live";
     if (requiresDigitalSignature && !isDefault && match.homePinRequired && normalizePin(homeCaptainPin).length < 4) {
       setMessage(`Captura el PIN del capitan de ${match.homeTeamName}.`);
@@ -3156,7 +3178,7 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
         penaltyAwayGoals: penaltiesEnabled ? penaltySummary.away : "",
         observations,
         status: isDefault ? "walkover" : "finished",
-        resolutionType: isDefault ? "no_show" : penaltiesEnabled ? "penalties" : extraTimeEnabled ? "extra_time" : "normal",
+        resolutionType: isDefault ? "no_show" : higherSeedResolution ? "higher_seed" : penaltiesEnabled ? "penalties" : extraTimeEnabled ? "extra_time" : "normal",
         resolutionNote: isDefault ? `Default administrativo ${defaultScore}-0. Eventos capturados solo para estadisticas individuales.` : "",
         approvals: {
           homePin: requiresDigitalSignature ? normalizePin(homeCaptainPin) : "",
@@ -3961,9 +3983,21 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
             <strong>Opciones de liguilla</strong>
             <span>Solo activalas en finales o partidos donde el reglamento lo indique.</span>
           </summary>
+          <PlayoffTableResolution
+            context={match.playoffContext}
+            match={{ ...match, homeGoals, awayGoals, events, extraTimeHomeGoals: extraTimeEnabled ? extraTimeHomeGoals : null, extraTimeAwayGoals: extraTimeEnabled ? extraTimeAwayGoals : null, penaltyHomeGoals: penaltiesEnabled ? penaltyHomeGoals : null, penaltyAwayGoals: penaltiesEnabled ? penaltyAwayGoals : null }}
+            selected={higherSeedResolution}
+            onChange={(selected) => {
+              setHigherSeedResolution(selected);
+              if (selected) {
+                setExtraTimeEnabled(false);
+                setPenaltiesEnabled(false);
+              }
+            }}
+          />
           <div className="referee-advanced-grid">
             <label className="event-toggle-field">
-              <input checked={extraTimeEnabled} onChange={(event) => setExtraTimeEnabled(event.target.checked)} type="checkbox" />
+              <input disabled={higherSeedResolution} checked={extraTimeEnabled} onChange={(event) => setExtraTimeEnabled(event.target.checked)} type="checkbox" />
               Habilitar tiempo extra
             </label>
             {extraTimeEnabled && (
@@ -3983,7 +4017,7 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
               </>
             )}
             <label className="event-toggle-field">
-              <input checked={penaltiesEnabled} onChange={(event) => setPenaltiesEnabled(event.target.checked)} type="checkbox" />
+              <input disabled={higherSeedResolution} checked={penaltiesEnabled} onChange={(event) => setPenaltiesEnabled(event.target.checked)} type="checkbox" />
               Habilitar penales
             </label>
             {penaltiesEnabled && (

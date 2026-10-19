@@ -1,7 +1,7 @@
 import { DEFAULT_IDENTITY } from "../data/defaultIdentity.js";
 import { ACTIVE_SCHEDULE_MATCH_STATUSES, PLAYER_HISTORICAL_STATUS, calculateStandings, getDefaultCompetitionId, getEligiblePlayersForTeam, getPlayer, getPlayerNumberForTeam, getTeam, isPlayerEligibleForTeam, isPlayerHistoricalOnly, makeId, sanitizeExternalUrl, sanitizeImageUrl, scopeLeagueToCompetition, upperText } from "./domain.js";
 import { MATCH_CAPTURE_MODES, normalizeCaptureMode } from "./matchWorkflow.js";
-import { PLAYOFF_PHASES_BY_VALUE, getAvailableNextPlayoffPhaseStatus, getPlayoffMatchWinnerTeamId, makePlayoffMatches, makePlayoffPairs, normalizePlayoffTieBreaker, sortPlayoffWinnerIdsBySeed } from "./playoffs.js";
+import { PLAYOFF_PHASES_BY_VALUE, getAvailableNextPlayoffPhaseStatus, getPlayoffMatchWinnerTeamId, getPlayoffSheetContext, getHigherSeedResolutionError, makePlayoffMatches, makePlayoffPairs, normalizePlayoffTieBreaker, sortPlayoffWinnerIdsBySeed } from "./playoffs.js";
 
 function isActiveScheduleMatch(match) {
   return ACTIVE_SCHEDULE_MATCH_STATUSES.includes(match?.status || "scheduled");
@@ -1630,7 +1630,7 @@ export function saveResult(store, leagueId, payload) {
         events
       };
       if ((nextMatch.stage || "regular") === "playoff" && !nextMatch.playoffLeg && !getPlayoffMatchWinnerTeamId(nextMatch, { league, competitionId: match.competitionId || getDefaultCompetitionId(league) })) {
-        throw new Error("En liguilla a juego unico debe quedar definido un ganador con marcador, tiempo extra o penales.");
+        throw new Error("En liguilla a juego unico debe quedar definido un ganador con marcador, mejor posicion en tabla, tiempo extra o penales.");
       }
       return nextMatch;
     })
@@ -1648,6 +1648,15 @@ export function saveMatchSheet(store, leagueId, payload) {
         throw new Error("El marcador del acta no es valido.");
       }
       const isWalkover = payload.status === "walkover";
+      let tableResolutionNote = "";
+      if (payload.resolutionType === "higher_seed") {
+        if (isWalkover) throw new Error("La definicion por tabla no aplica a un default.");
+        const context = getPlayoffSheetContext(league, match);
+        const error = getHigherSeedResolutionError({ ...match, ...payload }, context);
+        if (error) throw new Error(error);
+        const winner = getTeam(league, context.higherSeedTeamId);
+        tableResolutionNote = upperText(`Avanza ${winner?.name || context.higherSeedTeamId} por mejor posicion en tabla (${context.homePosition} local / ${context.awayPosition} visitante).`);
+      }
       const events = payload.events
         .map((event) => {
           const player = getPlayer(league, event.playerId);
@@ -1741,7 +1750,7 @@ export function saveMatchSheet(store, leagueId, payload) {
         captureMode: normalizeCaptureMode(payload.captureMode || MATCH_CAPTURE_MODES.ADMIN),
         currentReportId: payload.reportId || "",
         resolutionType: payload.resolutionType || "normal",
-        resolutionNote: "",
+        resolutionNote: tableResolutionNote,
         observations: upperText(payload.observations || ""),
         extraTimeHomeGoals: optionalMatchScore(payload.extraTimeHomeGoals),
         extraTimeAwayGoals: optionalMatchScore(payload.extraTimeAwayGoals),
@@ -1750,7 +1759,7 @@ export function saveMatchSheet(store, leagueId, payload) {
         events
       };
       if ((nextMatch.stage || "regular") === "playoff" && !nextMatch.playoffLeg && !getPlayoffMatchWinnerTeamId(nextMatch, { league, competitionId: match.competitionId || getDefaultCompetitionId(league) })) {
-        throw new Error("En liguilla a juego unico debe quedar definido un ganador con marcador, tiempo extra o penales.");
+        throw new Error("En liguilla a juego unico debe quedar definido un ganador con marcador, mejor posicion en tabla, tiempo extra o penales.");
       }
       return nextMatch;
     })

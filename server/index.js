@@ -136,7 +136,7 @@ import {
   getNextWorkflowStatusAfterFinish,
   normalizeCaptureMode
 } from "../src/lib/matchWorkflow.js";
-import { normalizePlayoffTieBreaker } from "../src/lib/playoffs.js";
+import { getPlayoffSheetContext, normalizePlayoffTieBreaker } from "../src/lib/playoffs.js";
 
 validateRuntimeConfig();
 await initializeData();
@@ -1288,6 +1288,7 @@ function buildActSignatureSnapshot(report, match) {
     status: report?.status || "",
     events: Array.isArray(payload.events) ? payload.events : Array.isArray(match?.events) ? match.events : [],
     observations: payload.observations || match?.observations || "",
+    resolutionType: payload.resolutionType || match?.resolutionType || "normal",
     resolutionNote: payload.resolutionNote || match?.resolutionNote || ""
   };
   const hash = crypto.createHash("sha256").update(JSON.stringify(snapshot)).digest("hex");
@@ -1463,6 +1464,8 @@ function buildRefereePortalPayload(store, referee, userId, refereeSheets = [], m
         workflowStatus: match.workflowStatus || match.status,
         captureMode: activeSession?.captureMode || match.captureMode || "",
         isPlayoff: match.stage === "playoff" || Boolean(match.playoffRound),
+        playoffContext: getPlayoffSheetContext(league, match),
+        resolutionType: reviewSheet ? reviewPayload.resolutionType || "normal" : match.resolutionType || "normal",
         session: activeSession || null,
         sessionStatus: activeSession?.status || "",
         homeGoals: reviewSheet ? reviewPayload.homeGoals : match.homeGoals,

@@ -1,3 +1,4 @@
+import PlayoffTableResolution from "./PlayoffTableResolution.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_IDENTITY } from "../data/defaultIdentity.js";
 import { fetchAuditLogs } from "../lib/auditApi.js";
@@ -13,7 +14,7 @@ import { createTeamDelegate, deleteTeamDelegate, fetchTeamDelegates, resendTeamD
 import { createReferee, deleteReferee, fetchFinalizedMatchReports, fetchReferees, fetchRefereeMatchSheets, publishFinalizedMatchReport, resendRefereeInvitation, reviewRefereeMatchSheet, updateMatchReferees, updateReferee } from "../lib/refereeApi.js";
 import { uploadImage } from "../lib/uploadApi.js";
 import { updateMatchSheetEventItem } from "../lib/matchSheet.js";
-import { PLAYOFF_TIE_BREAKER_OPTIONS, getAvailableNextPlayoffPhaseStatus, getPlayoffMatchWinnerTeamId, getPlayoffPhaseStatus, normalizePlayoffTieBreaker } from "../lib/playoffs.js";
+import { PLAYOFF_TIE_BREAKER_OPTIONS, getAvailableNextPlayoffPhaseStatus, getPlayoffMatchWinnerTeamId, getPlayoffSheetContext, getHigherSeedResolutionError, getPlayoffPhaseStatus, normalizePlayoffTieBreaker } from "../lib/playoffs.js";
 import alpLogo from "../../assets/alp-logo.png";
 import ligatecLogo from "../../assets/ligatec-logo.png";
 
@@ -7513,6 +7514,7 @@ function MatchSheet({ league, onAddPlayer, onSaveMatchSheet }) {
       extraTimeAwayGoals: selectedMatch.extraTimeAwayGoals,
       penaltyHomeGoals: selectedMatch.penaltyHomeGoals,
       penaltyAwayGoals: selectedMatch.penaltyAwayGoals,
+      resolutionType: selectedMatch.resolutionType,
       observations: selectedMatch.observations,
       events: (selectedMatch.events || []).map((item) => ({
         type: item.type,
@@ -7570,6 +7572,8 @@ function MatchSheet({ league, onAddPlayer, onSaveMatchSheet }) {
   const [awayGoals, setAwayGoals] = useState(0);
   const [extraTimeEnabled, setExtraTimeEnabled] = useState(false);
   const [penaltiesEnabled, setPenaltiesEnabled] = useState(false);
+  const [higherSeedResolution, setHigherSeedResolution] = useState(false);
+  const playoffContext = useMemo(() => getPlayoffSheetContext(league, selectedMatch), [league, selectedMatch]);
   const [extraTimeHomeGoals, setExtraTimeHomeGoals] = useState("");
   const [extraTimeAwayGoals, setExtraTimeAwayGoals] = useState("");
   const [penaltyHomeGoals, setPenaltyHomeGoals] = useState("");
@@ -7707,6 +7711,7 @@ function MatchSheet({ league, onAddPlayer, onSaveMatchSheet }) {
     setAwayGoals(isSavedSheet ? selectedMatch.awayGoals ?? 0 : 0);
     setExtraTimeEnabled(isSavedSheet && selectedMatch.extraTimeHomeGoals !== null && selectedMatch.extraTimeHomeGoals !== undefined && selectedMatch.extraTimeAwayGoals !== null && selectedMatch.extraTimeAwayGoals !== undefined);
     setPenaltiesEnabled(isSavedSheet && selectedMatch.penaltyHomeGoals !== null && selectedMatch.penaltyHomeGoals !== undefined && selectedMatch.penaltyAwayGoals !== null && selectedMatch.penaltyAwayGoals !== undefined);
+    setHigherSeedResolution(isSavedSheet && selectedMatch.resolutionType === "higher_seed");
     setExtraTimeHomeGoals(isSavedSheet ? selectedMatch.extraTimeHomeGoals ?? "" : "");
     setExtraTimeAwayGoals(isSavedSheet ? selectedMatch.extraTimeAwayGoals ?? "" : "");
     setPenaltyHomeGoals(isSavedSheet ? selectedMatch.penaltyHomeGoals ?? "" : "");
@@ -8093,11 +8098,16 @@ function MatchSheet({ league, onAddPlayer, onSaveMatchSheet }) {
       if (extraError) return extraError;
       const penaltiesError = validateTiebreaker(penaltiesEnabled, penaltyHomeGoals, penaltyAwayGoals, "penales");
       if (penaltiesError) return penaltiesError;
+      if (higherSeedResolution) {
+        const error = getHigherSeedResolutionError({ homeGoals, awayGoals, events }, playoffContext);
+        if (error) return error;
+      }
       const isSinglePlayoffMatch = (selectedMatch.stage || "regular") === "playoff" && !selectedMatch.playoffLeg;
       if (isSinglePlayoffMatch) {
         const projectedWinner = getPlayoffMatchWinnerTeamId({
           ...selectedMatch,
           status: "finished",
+          resolutionType: higherSeedResolution ? "higher_seed" : "normal",
           homeGoals: expectedHomeGoals,
           awayGoals: expectedAwayGoals,
           extraTimeHomeGoals: extraTimeEnabled ? extraTimeHomeGoals : "",
@@ -8105,7 +8115,7 @@ function MatchSheet({ league, onAddPlayer, onSaveMatchSheet }) {
           penaltyHomeGoals: penaltiesEnabled ? penaltyHomeGoals : "",
           penaltyAwayGoals: penaltiesEnabled ? penaltyAwayGoals : ""
         }, { league, competitionId: selectedMatch.competitionId });
-        if (!projectedWinner) return "En liguilla a juego unico debe quedar definido un ganador con marcador, tiempo extra o penales.";
+        if (!projectedWinner) return "En liguilla a juego unico debe quedar definido un ganador con marcador, mejor posicion en tabla, tiempo extra o penales.";
       }
     }
     if (isDefaultSheet) {
@@ -8511,7 +8521,7 @@ function MatchSheet({ league, onAddPlayer, onSaveMatchSheet }) {
             penaltyAwayGoals: !isDefaultSheet && penaltiesEnabled ? penaltyAwayGoals : "",
             observations,
             status: isDefaultSheet ? "walkover" : "finished",
-            resolutionType: isDefaultSheet ? "no_show" : penaltiesEnabled ? "penalties" : extraTimeEnabled ? "extra_time" : "normal",
+            resolutionType: isDefaultSheet ? "no_show" : higherSeedResolution ? "higher_seed" : penaltiesEnabled ? "penalties" : extraTimeEnabled ? "extra_time" : "normal",
             resolutionNote: isDefaultSheet
               ? `Default administrativo ${Math.max(expectedHomeGoals, expectedAwayGoals)}-0. Eventos capturados solo para estadisticas individuales.`
               : "",
@@ -8725,9 +8735,21 @@ function MatchSheet({ league, onAddPlayer, onSaveMatchSheet }) {
                   <strong>Opciones de liguilla</strong>
                   <span>Solo cuando el reglamento lo indique</span>
                 </summary>
+                <PlayoffTableResolution
+                  context={playoffContext}
+                  match={{ ...selectedMatch, homeGoals, awayGoals, events, extraTimeHomeGoals: extraTimeEnabled ? extraTimeHomeGoals : null, extraTimeAwayGoals: extraTimeEnabled ? extraTimeAwayGoals : null, penaltyHomeGoals: penaltiesEnabled ? penaltyHomeGoals : null, penaltyAwayGoals: penaltiesEnabled ? penaltyAwayGoals : null, homeTeamName: homeTeam?.name, awayTeamName: awayTeam?.name }}
+                  selected={higherSeedResolution}
+                  onChange={(selected) => {
+                    setHigherSeedResolution(selected);
+                    if (selected) {
+                      setExtraTimeEnabled(false);
+                      setPenaltiesEnabled(false);
+                    }
+                  }}
+                />
                 <div className="sheet-advanced-grid">
                   <label className="event-toggle-field">
-                    <input checked={extraTimeEnabled} onChange={(event) => setExtraTimeEnabled(event.target.checked)} type="checkbox" />
+                    <input disabled={higherSeedResolution} checked={extraTimeEnabled} onChange={(event) => setExtraTimeEnabled(event.target.checked)} type="checkbox" />
                     Registrar tiempo extra
                   </label>
                   {extraTimeEnabled && (
@@ -8741,7 +8763,7 @@ function MatchSheet({ league, onAddPlayer, onSaveMatchSheet }) {
                     </>
                   )}
                   <label className="event-toggle-field">
-                    <input checked={penaltiesEnabled} onChange={(event) => setPenaltiesEnabled(event.target.checked)} type="checkbox" />
+                    <input disabled={higherSeedResolution} checked={penaltiesEnabled} onChange={(event) => setPenaltiesEnabled(event.target.checked)} type="checkbox" />
                     Registrar penales
                   </label>
                   {penaltiesEnabled && (
