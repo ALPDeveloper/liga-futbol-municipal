@@ -1,3 +1,5 @@
+import { getCompetitionRules, competitionRuleSummary } from "../lib/competitionRules.js";
+import { TournamentManager } from "./TournamentManager.jsx";
 import PlayoffTableResolution from "./PlayoffTableResolution.jsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_IDENTITY } from "../data/defaultIdentity.js";
@@ -166,8 +168,10 @@ function hasAdminMatchScheduleGap(match) {
 }
 
 function createAdminSetupSteps({ activeCompetition, activeMatches, league, pendingSheets }) {
-  const teamCount = league.teams?.length || 0;
-  const playerCount = league.players?.length || 0;
+  const tournamentLeague = scopeLeagueToCompetition(league, activeCompetition?.id);
+  const teamCount = tournamentLeague.teams.length;
+  const playerCount = tournamentLeague.players.length;
+  const tournamentMatches = activeMatches.filter((match) => match.competitionId === activeCompetition?.id);
   const venueCount = league.venues?.length || 0;
   const hasRules = Boolean(league.rules && Object.keys(league.rules).length);
   const hasIdentity = Boolean(league.identity?.logoUrl || league.identity?.heroImageUrl || league.identity?.heroTitle);
@@ -179,7 +183,7 @@ function createAdminSetupSteps({ activeCompetition, activeMatches, league, pendi
     { id: "teams", label: "Equipos registrados", detail: `${teamCount} equipo(s)`, complete: teamCount >= 2, section: "capture" },
     { id: "players", label: "Jugadores cargados", detail: `${playerCount} jugador(es)`, complete: playerCount > 0, section: "capture" },
     { id: "venues", label: "Canchas registradas", detail: `${venueCount} cancha(s)`, complete: venueCount > 0, section: "venues" },
-    { id: "calendar", label: "Calendario programado", detail: `${activeMatches.length} partido(s)`, complete: activeMatches.length > 0, section: "lists" },
+    { id: "calendar", label: "Calendario programado", detail: `${tournamentMatches.length} partido(s)`, complete: tournamentMatches.length > 0, section: "lists" },
     { id: "rules", label: "Reglas deportivas", detail: hasRules ? "Configuradas" : "Revisar reglamento", complete: hasRules, section: "rules" },
     { id: "sheets", label: "Actas al dia", detail: pendingSheets ? `${pendingSheets} pendiente(s)` : "Sin pendientes", complete: pendingSheets === 0, section: "sheet" }
   ];
@@ -575,6 +579,7 @@ export function AdminView({
   onAddAnnouncement,
   onAddAppearanceAdjustment,
   onAddLeague,
+  onRegisterPlayers,
   onAddCompetition,
   onAddDisciplineAdjustment,
   onAddDisciplineLink,
@@ -678,6 +683,7 @@ export function AdminView({
               selectedAccess={selectedAccess}
               onAddAnnouncement={onAddAnnouncement}
               onAddAppearanceAdjustment={onAddAppearanceAdjustment}
+              onRegisterPlayers={onRegisterPlayers}
               onAddCompetition={onAddCompetition}
               onAddDisciplineAdjustment={onAddDisciplineAdjustment}
               onAddDisciplineLink={onAddDisciplineLink}
@@ -757,6 +763,7 @@ function LeagueAdmin({
   league,
   onAddAnnouncement,
   onAddAppearanceAdjustment,
+  onRegisterPlayers,
   onAddCompetition,
   onAddDisciplineAdjustment,
   onAddDisciplineLink,
@@ -911,7 +918,7 @@ function LeagueAdmin({
 
   const activeScheduledMatches = adminActiveLeague.matches.filter((match) => isActiveScheduleStatus(match.status));
   const competitionLeague = currentCompetitionId ? scopeLeagueToCompetition(league, currentCompetitionId) : adminActiveLeague;
-  const currentCompetitionMatches = competitionLeague.matches?.length ? competitionLeague.matches : adminActiveLeague.matches;
+  const currentCompetitionMatches = competitionLeague.matches || [];
   const liveMatches = currentCompetitionMatches.filter(isAdminMatchLive);
   const scheduleGapMatches = currentCompetitionMatches.filter((match) => !isAdminMatchComplete(match) && hasAdminMatchScheduleGap(match));
   const pendingSheets = adminActiveLeague.matches.filter((match) => (
@@ -922,7 +929,7 @@ function LeagueAdmin({
     activeCompetition: currentCompetition,
     activeMatches: currentCompetitionMatches,
     league: adminActiveLeague,
-    pendingSheets
+    pendingSheets: currentCompetitionMatches.filter((match) => isAdminMatchComplete(match) && !match.sheetPublished).length
   });
   const setupProgress = getAdminSetupProgress(setupSteps);
   const suspensionNotices = calculateSuspensionNotices(competitionLeague);
@@ -1081,7 +1088,8 @@ function LeagueAdmin({
             {activeSection === "tournaments" && (
               <TournamentsPanel
                 league={league}
-                onAddCompetition={onAddCompetition}
+                onRegisterPlayers={onRegisterPlayers}
+              onAddCompetition={onAddCompetition}
                 onUpdateCompetition={onUpdateCompetition}
               />
             )}
@@ -1990,106 +1998,7 @@ function ParticipationControlPanel({ league, onAddPlayer, onSaveMatchParticipati
   );
 }
 
-function TournamentsPanel({ league, onAddCompetition, onUpdateCompetition }) {
-  const activeCompetitions = (league.competitions || []).filter((competition) => competition.status !== "archived");
-  const publicCompetitions = (league.competitions || []).filter((competition) => !["archived", "hidden"].includes(competition.status));
-  const hiddenCompetitions = (league.competitions || []).filter((competition) => competition.status === "hidden");
-  const archivedCompetitions = (league.competitions || []).filter((competition) => competition.status === "archived");
-  const [tournamentNotice, setTournamentNotice] = useState("");
-  const [tournamentNoticeType, setTournamentNoticeType] = useState("success");
-  const currentCompetition = getCompetition(league, getDefaultCompetitionId(league));
-
-  async function updateCompetitionWithNotice(competitionId, payload) {
-    try {
-      await onUpdateCompetition(competitionId, payload);
-      setTournamentNotice("Torneo actualizado correctamente.");
-      setTournamentNoticeType("success");
-      showAdminAlert("Torneo actualizado correctamente.");
-    } catch (error) {
-      const message = error.message || "No se pudo actualizar el torneo.";
-      setTournamentNotice(message);
-      setTournamentNoticeType("error");
-      showAdminAlert(message, "error");
-    }
-  }
-
-  return (
-    <section className="panel admin-data-panel config-admin-panel tournaments-admin-panel">
-      <SectionHeading eyebrow="Temporadas" title="Torneos de la liga" />
-      {tournamentNotice && <p className={tournamentNoticeType === "error" ? "auth-error" : "auth-ok"}>{tournamentNotice}</p>}
-      <div className="admin-data-hero config-hero">
-        <div>
-          <span>Control de categorias</span>
-          <strong>{publicCompetitions.length} visible(s)</strong>
-          <small>{currentCompetition?.name || "Sin torneo principal"} es el torneo principal actual. {hiddenCompetitions.length} oculto(s).</small>
-        </div>
-        <b>{archivedCompetitions.length} historico(s)</b>
-      </div>
-      <div className="config-compact-guide">
-        <span><strong>Publicado:</strong> visible en portada, paneles y selectores publicos.</span>
-        <span><strong>Oculto:</strong> existe y opera en admin, pero no aparece al publico.</span>
-        <span><strong>Historico:</strong> conserva tabla, calendario, goleo y actas sin saturar la operacion diaria.</span>
-      </div>
-      <div className="tournament-continuity-guide">
-        <div>
-          <span>Preparacion de nuevo torneo</span>
-          <strong>Continuidad sin romper historial</strong>
-          <small>El siguiente paso operativo sera crear un asistente para copiar equipos y jugadores desde un torneo anterior, permitir quitar equipos, renombrarlos solo para el torneo nuevo y conservar sanciones pendientes del jugador.</small>
-        </div>
-        <ul>
-          <li>Archiva el torneo terminado para mantener actas, tabla, goleo y disciplina historica.</li>
-          <li>Crea el torneo nuevo y registra cambios de equipos/jugadores dentro de esa categoria.</li>
-          <li>Usa identidad deportiva para vincular a la misma persona entre torneos cuando tenga castigos pendientes.</li>
-        </ul>
-      </div>
-      <form className="tournament-form" onSubmit={async (event) => {
-        event.preventDefault();
-        const form = event.currentTarget;
-        if (!window.confirm("¿Confirmas crear este torneo/categoria?")) return;
-        try {
-          await onAddCompetition(getTournamentFormPayload(form));
-          setTournamentNotice("Torneo creado correctamente.");
-          setTournamentNoticeType("success");
-          showAdminAlert("Torneo creado correctamente.");
-          form.reset();
-        } catch (error) {
-          const message = error.message || "No se pudo crear el torneo.";
-          setTournamentNotice(message);
-          setTournamentNoticeType("error");
-          showAdminAlert(message, "error");
-        }
-      }}>
-        <h3>Nuevo torneo o categoria</h3>
-        <label>Nombre
-          <input name="name" required placeholder="Ej. Copa Tingüindín 2026" />
-        </label>
-        <TournamentTypeFields />
-          <label>Temporada
-            <input name="season" required defaultValue={league.season} placeholder="Apertura 2026" />
-          </label>
-        <label>Jornada activa<input name="activeRound" type="number" min="1" placeholder="Opcional" /></label>
-          <label>Inicio<input name="startsAt" type="date" /></label>
-        <label>Fin<input name="endsAt" type="date" /></label>
-        <label>Estado
-          <select name="status" defaultValue="active">
-            <option value="active">Publicado en portada</option>
-            <option value="hidden">Oculto del publico</option>
-            <option value="archived">Historico archivado</option>
-          </select>
-        </label>
-        <button className="primary" type="submit">Crear torneo</button>
-      </form>
-
-      <TournamentList title="Torneos operativos" competitions={activeCompetitions} league={league} onUpdateCompetition={updateCompetitionWithNotice} />
-      {!!archivedCompetitions.length && (
-        <details className="archive-box config-details">
-          <summary>Historico archivado ({archivedCompetitions.length})</summary>
-          <TournamentList title="" competitions={archivedCompetitions} league={league} onUpdateCompetition={updateCompetitionWithNotice} />
-        </details>
-      )}
-    </section>
-  );
-}
+const TournamentsPanel = TournamentManager;
 
 function IdentityPanel({ identity, league, notice, onSaveIdentity, setIdentityNotice, authToken }) {
   const highlightsCount = (league.highlights || []).length;
@@ -5301,101 +5210,6 @@ function AnnouncementsPanel({ league, onAddAnnouncement, onDeleteAnnouncement, o
   );
 }
 
-const TOURNAMENT_TYPE_OPTIONS = [
-  { value: "liga", label: "Liga" },
-  { value: "copa", label: "Copa" },
-  { value: "barrios", label: "Barrios" },
-  { value: "amistoso", label: "Amistoso" }
-];
-
-function isPresetTournamentType(value) {
-  return TOURNAMENT_TYPE_OPTIONS.some((option) => option.value === value);
-}
-
-function getTournamentFormPayload(form) {
-  const payload = getFormPayload(form);
-  const typePreset = payload.typePreset || "liga";
-  const typeCustom = String(payload.typeCustom || "").trim();
-
-  return {
-    ...payload,
-    type: typePreset === "custom" ? typeCustom || "OTRO" : typePreset
-  };
-}
-
-function TournamentTypeFields({ defaultValue = "liga" }) {
-  const isCustom = defaultValue && !isPresetTournamentType(defaultValue);
-  const [typePreset, setTypePreset] = useState(isCustom ? "custom" : defaultValue || "liga");
-
-  return (
-    <>
-      <label>Tipo
-        <select name="typePreset" value={typePreset} onChange={(event) => setTypePreset(event.target.value)}>
-          {TOURNAMENT_TYPE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-          <option value="custom">Otro</option>
-        </select>
-      </label>
-      {typePreset === "custom" && (
-        <label>Tipo personalizado
-          <input name="typeCustom" defaultValue={isCustom ? defaultValue : ""} required placeholder="Ej. Veteranos, Femenil, Intercomunidades" />
-        </label>
-      )}
-    </>
-  );
-}
-
-function TournamentList({ title, competitions, league, onUpdateCompetition }) {
-  return (
-    <div className="tournament-list">
-      {title && <h3>{title}</h3>}
-      {competitions.map((competition) => (
-        <details className={`tournament-card-shell ${competition.status || "active"}`} key={competition.id}>
-          <summary className="tournament-card-head">
-            <b>{competition.name?.slice(0, 2).toUpperCase() || "TO"}</b>
-            <div>
-              <strong>{competition.name}</strong>
-              <span>{competition.season || league.season} · {competition.type || "Liga"}</span>
-            </div>
-            <span className="tournament-card-summary-stats">
-              <small>Jornada {competition.activeRound || "Auto"}</small>
-              <small>{competition.startsAt || "Sin inicio"} - {competition.endsAt || "Sin fin"}</small>
-            </span>
-            <em>{competition.status === "archived" ? "Historico" : competition.status === "hidden" ? "Oculto" : "Publicado"}</em>
-          </summary>
-          <form
-            className="tournament-card"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!window.confirm(`¿Guardar cambios del torneo ${competition.name}?`)) return;
-              onUpdateCompetition(competition.id, getTournamentFormPayload(event.currentTarget));
-            }}
-          >
-            <label>Nombre<input name="name" defaultValue={competition.name} required /></label>
-            <TournamentTypeFields defaultValue={competition.type} />
-            <label>Temporada<input name="season" defaultValue={competition.season} required /></label>
-            <label>J. activa<input name="activeRound" defaultValue={competition.activeRound || ""} type="number" min="1" placeholder="Auto" /></label>
-            <label>Inicio<input name="startsAt" defaultValue={competition.startsAt || ""} type="date" /></label>
-            <label>Fin<input name="endsAt" defaultValue={competition.endsAt || ""} type="date" /></label>
-            <label>Estado
-              <select name="status" defaultValue={competition.status}>
-                <option value="active">Publicado en portada</option>
-                <option value="hidden">Oculto del publico</option>
-                <option value="archived">Historico archivado</option>
-              </select>
-            </label>
-            <label className="checkbox-field">
-              <input name="makeCurrent" type="checkbox" defaultChecked={league.currentCompetitionId === competition.id} />
-              Principal si esta activo u oculto
-            </label>
-            <button className="primary" type="submit">Guardar</button>
-          </form>
-        </details>
-      ))}
-      {!competitions.length && <p className="empty">No hay torneos en esta seccion.</p>}
-    </div>
-  );
-}
-
 function CapturePanel({ allowedModes = null, authToken, league, onAddMatch, onAddPlayer, onAddTeam, onAdvancePlayoffPhase, onGenerateSchedule, onGeneratePlayoffBracket }) {
   const allowedModeSet = allowedModes ? new Set(allowedModes) : null;
   const [captureMode, setCaptureMode] = useState(allowedModes?.[0] || "team");
@@ -7811,7 +7625,7 @@ function MatchSheet({ league, onAddPlayer, onSaveMatchSheet }) {
       cardDetail: "",
       countsForAccumulation: type === "yellow" ? true : undefined,
       sourceYellowCardMinutes: [],
-      suspensionMatches: type === "red" ? Number(league.rules?.defaultRedSuspensionMatches || 1) : 0,
+      suspensionMatches: type === "red" ? Number(getCompetitionRules(league, selectedMatch?.competitionId).defaultRedSuspensionMatches || 1) : 0,
       suspensionIndefinite: false,
       reason: "",
       playerQuery: "",
@@ -7847,7 +7661,7 @@ function MatchSheet({ league, onAddPlayer, onSaveMatchSheet }) {
       return updateMatchSheetEventItem(current, field, value, {
         getPlayersForTeam,
         getPlayersForEvent,
-        defaultRedSuspensionMatches: league.rules?.defaultRedSuspensionMatches,
+        defaultRedSuspensionMatches: getCompetitionRules(league, selectedMatch?.competitionId).defaultRedSuspensionMatches,
         lockGoalTeam: false
       });
     });
@@ -8691,6 +8505,7 @@ function MatchSheet({ league, onAddPlayer, onSaveMatchSheet }) {
                 <span><small>Fecha</small><strong>{formatDate(selectedMatch.date)}</strong></span>
                 <span><small>Hora</small><strong>{selectedMatch.time || "Por definir"}</strong></span>
                 <span><small>Cancha</small><strong>{selectedMatch.venue || "Cancha por definir"}</strong></span>
+                <span><small>Reglamento</small><strong>{competitionRuleSummary(league, selectedMatch.competitionId)}</strong></span>
                 <span><small>Arbitro</small><strong>{selectedMatch.refereeName || selectedMatch.referee || "Por asignar"}</strong></span>
                 <span><small>Estado</small><strong>{getMatchStatusLabel(selectedMatch.status)}</strong></span>
               </div>
@@ -9612,7 +9427,7 @@ function getPendingDisciplinaryReviews(league) {
           player,
           team,
           resolved: hasResolution,
-          suggestedMatches: event.suspensionIndefinite ? 1 : Math.max(1, Number(event.suspensionMatches || league.rules?.defaultRedSuspensionMatches || 1))
+          suggestedMatches: event.suspensionIndefinite ? 1 : Math.max(1, Number(event.suspensionMatches || getCompetitionRules(league, match.competitionId).defaultRedSuspensionMatches || 1))
         };
       })
   ))

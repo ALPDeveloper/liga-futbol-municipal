@@ -1,3 +1,5 @@
+import { saveCompetitionData, importCompetitionPlayersData } from "./competitionData.js";
+import { getCompetitionRules, competitionRuleSummary } from "../src/lib/competitionRules.js";
 import "./env.js";
 import cors from "cors";
 import express from "express";
@@ -1315,6 +1317,9 @@ async function enrichMatchReportForAdmin(report, store) {
       workflowStatus: match.workflowStatus || match.status,
       competitionId: match.competitionId,
       competitionName: competition?.name || "",
+      footballFormat: competition?.footballFormat || "football11",
+      competitionRules: getCompetitionRules(league, match.competitionId),
+      ruleSummary: competitionRuleSummary(league, match.competitionId),
       homeTeamId: match.homeTeamId,
       awayTeamId: match.awayTeamId,
       homeTeamName: homeTeam?.name || "LOCAL",
@@ -1451,6 +1456,9 @@ function buildRefereePortalPayload(store, referee, userId, refereeSheets = [], m
         leagueName: league.name,
         competitionId: match.competitionId,
         competitionName: competition?.name || "",
+        footballFormat: competition?.footballFormat || "football11",
+        competitionRules: getCompetitionRules(league, match.competitionId),
+        ruleSummary: competitionRuleSummary(league, match.competitionId),
         round: match.round,
         date: match.date,
         time: match.time,
@@ -2500,6 +2508,40 @@ app.get("/api/leagues", async (request, response) => {
   response.json(scopeStoreForUser(await getStoreData(), user).leagues);
 });
 
+async function saveTournamentRoute(request, response) {
+  const leagueId = String(request.params.leagueId || "");
+  if (!hasAdminPermission(request.user, leagueId, "settings")) return response.status(403).json({ error: "No puedes administrar torneos de esta liga." });
+  if (request.body?.copyPlayers && !hasAdminPermission(request.user, leagueId, "players")) return response.status(403).json({ error: "No puedes copiar plantillas de esta liga." });
+  try {
+    const result = await saveCompetitionData({ leagueId, competitionId: request.params.competitionId, payload: request.body });
+    clearPublicCache();
+    if (!result.replayed) await logAudit({ user: request.user, leagueId,
+      action: request.params.competitionId ? "competition_update" : "competition_create",
+      entityType: "competition", entityId: result.competition.id,
+      detail: `${result.competition.name}; ${result.competition.footballFormat}; ${result.teams.length} equipos copiados` });
+    return response.status(request.params.competitionId || result.replayed ? 200 : 201).json(result);
+  } catch (error) {
+    if (!error.status) console.error("No se pudo guardar torneo:", error);
+    return response.status(error.status || 500).json({ error: error.status ? error.message : "No se pudo guardar el torneo. Intenta nuevamente." });
+  }
+}
+app.post("/api/leagues/:leagueId/competitions", requireAuth, saveTournamentRoute);
+app.patch("/api/leagues/:leagueId/competitions/:competitionId", requireAuth, saveTournamentRoute);
+
+app.post("/api/leagues/:leagueId/competitions/:competitionId/players/import", requireAuth, async (request, response) => {
+  const { leagueId, competitionId } = request.params;
+  if (!hasAdminPermission(request.user, leagueId, "players")) return response.status(403).json({ error: "No puedes inscribir jugadores en esta liga." });
+  try {
+    const result = await importCompetitionPlayersData({ leagueId, competitionId, assignments: request.body?.assignments });
+    clearPublicCache();
+    await logAudit({ user: request.user, leagueId, action: "competition_players_import", entityType: "competition", entityId: competitionId, detail: `${result.players.length} inscripciones reutilizadas` });
+    response.json(result);
+  } catch (error) {
+    if (!error.status) console.error("No se pudieron inscribir jugadores:", error);
+    response.status(error.status || 500).json({ error: error.status ? error.message : "No se pudieron inscribir los jugadores. Intenta nuevamente." });
+  }
+});
+
 app.post("/api/leagues/:leagueId/matches", requireAuth, async (request, response) => {
   const leagueId = String(request.params.leagueId || "").trim();
   if (!hasAdminPermission(request.user, leagueId, "matches")) {
@@ -2635,6 +2677,7 @@ function validatePlayerPayloadForLeague(league, payload, excludePlayerId = "") {
   const competition = (league.competitions || []).find((item) => item.id === competitionId);
   if (!competition) return { status: 400, error: "Categoria invalida para este jugador." };
 
+  if (team.competitionId && team.competitionId !== competitionId) return { status: 400, error: "El equipo no pertenece al torneo seleccionado." };
   const nameCheck = validatePlayerFullName(payload.name);
   if (!nameCheck.valid) return { status: 400, error: nameCheck.message };
 
@@ -4896,7 +4939,7 @@ app.post("/api/team-portal/players", requireAuth, async (request, response) => {
 
   const store = await getStoreData();
   const league = (store.leagues || []).find((item) => item.id === context.leagueId);
-  const duplicate = league ? findDuplicatePlayer(league, payload) : null;
+  const duplicate = league ? findDuplicatePlayer(league, { ...payload, teamId: context.teamId, competitionId: context.competitionId }) : null;
   if (duplicate) return response.status(409).json({ error: `Este jugador ya esta registrado como ${duplicate.name}.` });
 
   await createTeamPortalPlayerData({
@@ -4960,7 +5003,7 @@ app.patch("/api/team-portal/players/:playerId", requireAuth, async (request, res
   const nameCheck = validatePlayerFullName(payload.name);
   if (!nameCheck.valid) return response.status(400).json({ error: nameCheck.message });
 
-  const duplicate = league ? findDuplicatePlayer(league, payload, player.id) : null;
+  const duplicate = league ? findDuplicatePlayer(league, { ...payload, teamId: context.teamId, competitionId: context.competitionId }, player.id) : null;
   if (duplicate) return response.status(409).json({ error: `Este jugador ya esta registrado como ${duplicate.name}.` });
 
   await updateTeamPortalPlayerData(player.id, {
@@ -5112,6 +5155,10 @@ app.post("/api/team-portal/matches/:matchId/roster", requireAuth, async (request
   const normalizedSubstitutes = starters.length || substitutes.length
     ? substitutes
     : [];
+  const rosterRules = getCompetitionRules(league, match.competitionId);
+  if ((starters.length || substitutes.length) && normalizedStarters.length > rosterRules.playersOnField) {
+    return response.status(400).json({ error: `Esta modalidad permite hasta ${rosterRules.playersOnField} titulares.` });
+  }
   if (missingRolePlayerId && (starters.length || substitutes.length)) {
     const player = league.players.find((item) => item.id === missingRolePlayerId);
     return response.status(400).json({ error: `${player?.name || "Un jugador"} debe estar marcado como titular o suplente.` });
@@ -5845,7 +5892,7 @@ app.post("/api/leagues/:leagueId/teams/:teamId/withdraw", requireAuth, async (re
   const league = store.leagues.find((item) => item.id === leagueId);
   const team = league?.teams.find((item) => item.id === teamId);
   if (!league || !team) return response.status(404).json({ error: "Liga o equipo no encontrado" });
-  const rules = league.rules || {};
+  const rules = getCompetitionRules(league, team.competitionId);
 
   const round = Number(request.body.round || 0);
   const reason = request.body.reason || "Baja a medio torneo";
@@ -5900,7 +5947,7 @@ app.post("/api/matches/:matchId/walkover", requireAuth, async (request, response
   }
 
   const winnerTeamId = request.body.winnerTeamId;
-  const rules = league.rules || {};
+  const rules = getCompetitionRules(league, match.competitionId);
   if (![match.homeTeamId, match.awayTeamId].includes(winnerTeamId)) {
     return response.status(400).json({ error: "El ganador debe ser local o visitante" });
   }

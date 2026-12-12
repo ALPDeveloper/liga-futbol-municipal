@@ -1,3 +1,4 @@
+import { getCompetitionRules, normalizeCompetitionRules } from "./competitionRules.js";
 import { DEFAULT_IDENTITY } from "../data/defaultIdentity.js";
 import {
   MATCH_CAPTURE_MODES,
@@ -138,10 +139,14 @@ export function normalizeStore(data) {
         status: competition.status || "active",
         activeRound: Number(competition.activeRound || 0) || "",
         startsAt: competition.startsAt || "",
-        endsAt: competition.endsAt || ""
+        endsAt: competition.endsAt || "",
+        footballFormat: competition.footballFormat === "football7" ? "football7" : "football11",
+        rules: normalizeCompetitionRules(competition.rules, { format: competition.footballFormat }),
+        sourceCompetitionId: competition.sourceCompetitionId || "",
+        creationKey: competition.creationKey || ""
       }));
       const currentCompetition = competitions.find((competition) => competition.id === league.currentCompetitionId);
-      const currentCompetitionId = currentCompetition?.status !== "archived"
+      const currentCompetitionId = currentCompetition && currentCompetition.status !== "archived"
         ? currentCompetition.id
         : competitions.find((competition) => competition.status !== "archived")?.id || competitions[0]?.id || fallbackCompetition.id;
       const normalizedTeams = (league.teams || []).map((team) => ({
@@ -595,6 +600,8 @@ export function scopeLeagueToCompetition(league, competitionId = getDefaultCompe
   return {
     ...league,
     currentCompetitionId: targetCompetitionId,
+    leagueRules: league.leagueRules || league.rules,
+    rules: getCompetitionRules(league, targetCompetitionId),
     allTeams: league.allTeams || league.teams,
     allPlayers: league.allPlayers || league.players,
     teams,
@@ -667,23 +674,24 @@ export function calculateStandings(league) {
     away.goalsFor += Number(match.awayGoals);
     away.goalsAgainst += Number(match.homeGoals);
 
-    const winPoints = match.status === "walkover"
-      ? Number(league.rules?.forfeitPoints ?? 3)
-      : 3;
+    const matchRules = getCompetitionRules(league, match.competitionId);
+    const winPoints = match.status === "walkover" ? Number(matchRules.forfeitPoints) : Number(matchRules.winPoints);
 
     if (match.homeGoals > match.awayGoals) {
       home.wins += 1;
       home.points += winPoints;
       away.losses += 1;
+      away.points += Number(matchRules.lossPoints);
     } else if (match.homeGoals < match.awayGoals) {
       away.wins += 1;
       away.points += winPoints;
       home.losses += 1;
+      home.points += Number(matchRules.lossPoints);
     } else {
       home.draws += 1;
       away.draws += 1;
-      home.points += 1;
-      away.points += 1;
+      home.points += Number(matchRules.drawPoints);
+      away.points += Number(matchRules.drawPoints);
     }
   }
 
@@ -748,7 +756,7 @@ export function calculatePlayerStats(league) {
   }
 
   for (const row of stats.values()) {
-    const yellowLimit = Number(league.rules?.yellowSuspensionLimit || YELLOW_SUSPENSION_LIMIT);
+    const yellowLimit = Number(getCompetitionRules(league, row.player?.competitionId).yellowSuspensionLimit || YELLOW_SUSPENSION_LIMIT);
     if (row.yellowCards >= yellowLimit) {
       row.suspensionMatches += 1;
       row.reasons.push(`Acumulacion de ${yellowLimit} amarillas`);
@@ -780,11 +788,10 @@ export function calculatePlayerStats(league) {
 }
 
 export function calculatePlayerAppearanceEligibility(league) {
-  const required = Math.max(0, Number(league.rules?.minimumPlayoffAppearances || 0));
   const rows = new Map(
-    (league.players || []).map((player) => [
-      player.id,
-      {
+    (league.players || []).map((player) => {
+      const required = Math.max(0, Number(getCompetitionRules(league, league.leagueRules ? league.currentCompetitionId : player.competitionId).minimumPlayoffAppearances || 0));
+      return [player.id, {
         playerId: player.id,
         required,
         officialAppearances: 0,
@@ -794,8 +801,8 @@ export function calculatePlayerAppearanceEligibility(league) {
         percentage: required > 0 ? 0 : 100,
         eligible: required <= 0,
         applies: required > 0
-      }
-    ])
+      }];
+    })
   );
 
   for (const participation of league.matchParticipations || []) {
@@ -823,6 +830,7 @@ export function calculatePlayerAppearanceEligibility(league) {
   }
 
   for (const row of rows.values()) {
+    const required = row.required;
     row.recognizedAppearances = Math.max(0, row.officialAppearances + row.manualAdjustment);
     row.remaining = Math.max(required - row.recognizedAppearances, 0);
     row.percentage = required > 0 ? Math.min(100, Math.round((row.recognizedAppearances / required) * 100)) : 100;
@@ -905,7 +913,6 @@ function getDisplayTeamForState(league, state) {
 }
 
 export function calculateYellowCardDiscipline(league) {
-  const yellowLimit = Number(league.rules?.yellowSuspensionLimit || YELLOW_SUSPENSION_LIMIT);
   const states = new Map();
   const discipline = buildDisciplineContext(league, { byCompetition: true });
 
@@ -957,6 +964,7 @@ export function calculateYellowCardDiscipline(league) {
       if (!player || !involvesTeam(match, event.teamId) || (!isHistoricalRecordedEvent && !isPlayerEligibleForTeam(league, event.playerId, event.teamId))) continue;
 
       const state = discipline.getState(states, event.playerId, match.competitionId || player.competitionId || "");
+      const yellowLimit = Number(getCompetitionRules(league, state.competitionId).yellowSuspensionLimit);
       if (state.suspensionOrigin) continue;
 
       state.yellowCards += 1;
@@ -1008,6 +1016,7 @@ export function calculateYellowCardDiscipline(league) {
       continue;
     }
 
+    const yellowLimit = Number(getCompetitionRules(league, state.competitionId).yellowSuspensionLimit);
     if (state.suspensionOrigin && Number(movement.value || 0) > 0) continue;
 
     state.yellowCards = Math.max(0, state.yellowCards + Number(movement.value || 0));
@@ -1020,6 +1029,7 @@ export function calculateYellowCardDiscipline(league) {
 
   return [...states.values()]
     .map((state) => {
+      const yellowLimit = Number(getCompetitionRules(league, state.competitionId).yellowSuspensionLimit);
       const player = getDisplayPlayerForState(league, state);
       if (!player || !state.yellowCards) return null;
       const team = getDisplayTeamForState(league, state);
@@ -1272,7 +1282,7 @@ export function calculateSuspensionNotices(league) {
       if (hasCommissionResolution) continue;
       notices.push(buildSuspensionNotice(league, {
         playerId: event.playerId,
-        totalMatches: event.suspensionMatches || league.rules?.defaultRedSuspensionMatches || 1,
+        totalMatches: event.suspensionMatches || getCompetitionRules(league, match.competitionId).defaultRedSuspensionMatches || 1,
         reason: event.reason || "Tarjeta roja",
         type: "Expulsion",
         origin: { date: match.date, round: match.round, matchId: match.id },
@@ -1281,8 +1291,8 @@ export function calculateSuspensionNotices(league) {
     }
   }
 
-  const yellowLimit = Number(league.rules?.yellowSuspensionLimit || YELLOW_SUSPENSION_LIMIT);
   for (const row of calculateYellowCardDiscipline(league)) {
+    const yellowLimit = row.yellowLimit;
     if (row.status !== "suspended") continue;
     notices.push(buildSuspensionNotice(league, {
       playerId: row.player.id,

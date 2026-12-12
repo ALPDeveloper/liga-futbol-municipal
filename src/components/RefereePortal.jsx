@@ -812,6 +812,7 @@ function UpcomingPreview({ matches, onOpen, onViewAll }) {
         <button className="referee-brief-match" key={match.id} type="button" onClick={() => onOpen(match.id)}>
           <span>{formatDate(match.date)} | {match.time || "Hora por definir"}</span>
           <strong>{match.homeTeamName} vs {match.awayTeamName}</strong>
+          {match.ruleSummary && <small>{match.ruleSummary}</small>}
           <small>{getRosterLabel(match)}</small>
         </button>
       ))}
@@ -1659,7 +1660,7 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
   const [liveStarted, setLiveStarted] = useState(initialTimerState.timerStatus !== LIVE_TIMER_STATUSES.NOT_STARTED);
   const [liveRunning, setLiveRunning] = useState(initialTimerState.timerStatus === LIVE_TIMER_STATUSES.RUNNING);
   const [livePeriod, setLivePeriod] = useState(periodKeyToNumber(initialTimerState.currentPeriod));
-  const [liveDuration, setLiveDuration] = useState(Number(draft?.liveDuration || serverClock.liveDuration || 45));
+  const [liveDuration, setLiveDuration] = useState(Number(draft?.liveDuration || serverClock.liveDuration || match.competitionRules?.periodMinutes || 45));
   const [extraTimeDuration, setExtraTimeDuration] = useState(Number(draft?.extraTimeDuration || serverClock.extraTimeDuration || 15));
   const [liveElapsedSeconds, setLiveElapsedSeconds] = useState(calculateElapsedSeconds(initialTimerState));
   const [liveAlerted, setLiveAlerted] = useState(Boolean(draft?.liveAlerted ?? serverClock.liveAlerted));
@@ -3944,10 +3945,7 @@ function RefereeSheetForm({ authToken, match: sourceMatch, initialCaptureMode = 
           <div className="referee-live-meta">
             <label>Tiempo reglamentario
               <select value={liveDuration} onChange={(event) => setLiveDuration(Number(event.target.value))} disabled={liveRunning}>
-                <option value={35}>35 min</option>
-                <option value={40}>40 min</option>
-                <option value={45}>45 min</option>
-                <option value={50}>50 min</option>
+                {[...new Set([20, 25, 30, 35, 40, 45, 50, Number(match.competitionRules?.periodMinutes || 45), liveDuration])].sort((a, b) => a - b).map((minutes) => <option key={minutes} value={minutes}>{minutes} min</option>)}
               </select>
             </label>
             <div className="referee-live-added">

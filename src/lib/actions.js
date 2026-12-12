@@ -1,3 +1,4 @@
+import { getCompetitionRules } from "./competitionRules.js";
 import { DEFAULT_IDENTITY } from "../data/defaultIdentity.js";
 import { ACTIVE_SCHEDULE_MATCH_STATUSES, PLAYER_HISTORICAL_STATUS, calculateStandings, getDefaultCompetitionId, getEligiblePlayersForTeam, getPlayer, getPlayerNumberForTeam, getTeam, isPlayerEligibleForTeam, isPlayerHistoricalOnly, makeId, sanitizeExternalUrl, sanitizeImageUrl, scopeLeagueToCompetition, upperText } from "./domain.js";
 import { MATCH_CAPTURE_MODES, normalizeCaptureMode } from "./matchWorkflow.js";
@@ -100,14 +101,15 @@ export function updateTeam(store, leagueId, teamId, payload) {
 }
 
 function applyWithdrawalWalkovers(league, teamId, payload) {
-  if (league.rules?.withdrawalPolicy !== "award_walkover") return league.matches;
 
   const fromRound = Number(payload.withdrawnRound || 0);
   const reason = payload.withdrawnReason || "Baja a medio torneo";
-  const goalsFor = Number(league.rules?.forfeitGoalsFor ?? 3);
-  const goalsAgainst = Number(league.rules?.forfeitGoalsAgainst ?? 0);
 
   return league.matches.map((match) => {
+    const rules = getCompetitionRules(league, match.competitionId);
+    if (rules.withdrawalPolicy !== "award_walkover") return match;
+    const goalsFor = Number(rules.forfeitGoalsFor ?? 3);
+    const goalsAgainst = Number(rules.forfeitGoalsAgainst ?? 0);
     const involvesWithdrawnTeam = match.homeTeamId === teamId || match.awayTeamId === teamId;
     const isFutureRound = !fromRound || Number(match.round) >= fromRound;
     if (!involvesWithdrawnTeam || !isFutureRound || !isActiveScheduleMatch(match)) return match;
@@ -1697,7 +1699,7 @@ export function saveMatchSheet(store, leagueId, payload) {
             suspensionMatches: event.type === "red"
               ? event.disciplinaryPending || event.suspensionIndefinite
                 ? 0
-                : Number(event.suspensionMatches || league.rules?.defaultRedSuspensionMatches || 1)
+                : Number(event.suspensionMatches || getCompetitionRules(league, match.competitionId).defaultRedSuspensionMatches || 1)
               : 0,
             suspensionIndefinite: event.type === "red" && !event.disciplinaryPending ? Boolean(event.suspensionIndefinite) : false,
             disciplinaryPending: event.type === "red" ? Boolean(event.disciplinaryPending) : false,

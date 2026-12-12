@@ -36,7 +36,9 @@ export function findDuplicatePlayer(league, payload, excludePlayerId = "") {
   const targetName = normalizePlayerNameForMatch(payload.name);
   if (!targetName) return null;
 
+  const competitionId = payload.competitionId || league.teams?.find((team) => team.id === payload.teamId)?.competitionId || league.currentCompetitionId;
   return (league.players || []).find((player) => (
+    (player.competitionId || league.teams?.find((team) => team.id === player.teamId)?.competitionId || league.currentCompetitionId) === competitionId &&
     player.id !== excludePlayerId &&
     normalizePlayerNameForMatch(player.name) === targetName
   )) || null;

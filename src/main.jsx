@@ -1633,9 +1633,11 @@ function App() {
   }
 
   function applyApiStore(apiStore) {
-    const normalized = normalizeStore(apiStore);
-    setStore(normalized);
-    saveStore(normalized);
+    setStore((current) => {
+      const normalized = normalizeStore(typeof apiStore === "function" ? apiStore(current) : apiStore);
+      saveStore(normalized);
+      return normalized;
+    });
   }
 
   function selectLeague(leagueId) {

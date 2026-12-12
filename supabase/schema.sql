@@ -20,6 +20,20 @@ CREATE TABLE IF NOT EXISTS leagues (
   membership_notes TEXT
 );
 
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  league_id TEXT REFERENCES leagues(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  phone TEXT,
+  role TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  password_hash TEXT,
+  failed_login_count INTEGER NOT NULL DEFAULT 0,
+  locked_until TIMESTAMPTZ,
+  last_failed_login_at TIMESTAMPTZ
+);
+
 CREATE TABLE IF NOT EXISTS competitions (
   id TEXT PRIMARY KEY,
   league_id TEXT NOT NULL REFERENCES leagues(id) ON DELETE CASCADE,
@@ -29,7 +43,11 @@ CREATE TABLE IF NOT EXISTS competitions (
   status TEXT NOT NULL DEFAULT 'active',
   active_round INTEGER,
   starts_at DATE,
-  ends_at DATE
+  ends_at DATE,
+  football_format TEXT NOT NULL DEFAULT 'football11',
+  rules_json TEXT NOT NULL DEFAULT '{}',
+  source_competition_id TEXT,
+  creation_key TEXT
 );
 
 CREATE TABLE IF NOT EXISTS league_identities (
@@ -303,20 +321,6 @@ WHERE players.competition_id IS NULL
     (SELECT teams.competition_id FROM teams WHERE teams.id = players.team_id),
     (SELECT leagues.current_competition_id FROM leagues WHERE leagues.id = players.league_id)
   ) IS NOT NULL;
-
-CREATE TABLE IF NOT EXISTS users (
-  id TEXT PRIMARY KEY,
-  league_id TEXT REFERENCES leagues(id) ON DELETE SET NULL,
-  name TEXT NOT NULL,
-  email TEXT NOT NULL UNIQUE,
-  phone TEXT,
-  role TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'active',
-  password_hash TEXT,
-  failed_login_count INTEGER NOT NULL DEFAULT 0,
-  locked_until TIMESTAMPTZ,
-  last_failed_login_at TIMESTAMPTZ
-);
 
 ALTER TABLE IF EXISTS users
   ADD COLUMN IF NOT EXISTS phone TEXT;

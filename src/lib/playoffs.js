@@ -1,3 +1,4 @@
+import { getCompetitionRules } from "./competitionRules.js";
 import { calculateStandings, getDefaultCompetitionId, makeId, scopeLeagueToCompetition, upperText } from "./domain.js";
 
 export const PLAYOFF_PHASES = [
@@ -11,6 +12,7 @@ export const PLAYOFF_PHASES = [
 export const PLAYOFF_PHASES_BY_VALUE = Object.fromEntries(PLAYOFF_PHASES.map((phase) => [phase.value, phase]));
 
 export const PLAYOFF_TIE_BREAKERS = {
+  PENALTIES: "penalties",
   EXTRA_TIME_PENALTIES: "extra_time_penalties",
   HIGHER_SEED: "higher_seed",
   AWAY_GOALS_HIGHER_SEED: "away_goals_higher_seed",
@@ -18,6 +20,7 @@ export const PLAYOFF_TIE_BREAKERS = {
 };
 
 export const PLAYOFF_TIE_BREAKER_OPTIONS = [
+  { value: PLAYOFF_TIE_BREAKERS.PENALTIES, label: "Penales directos" },
   { value: PLAYOFF_TIE_BREAKERS.EXTRA_TIME_PENALTIES, label: "Tiempo extra / penales" },
   { value: PLAYOFF_TIE_BREAKERS.HIGHER_SEED, label: "Mejor posicion en tabla" },
   { value: PLAYOFF_TIE_BREAKERS.AWAY_GOALS_HIGHER_SEED, label: "Gol visitante / mejor posicion" },
@@ -148,6 +151,7 @@ function getMatchTieBreakerWinner(match, tieBreaker, league, competitionId) {
   if (tieBreaker === PLAYOFF_TIE_BREAKERS.HIGHER_SEED || tieBreaker === PLAYOFF_TIE_BREAKERS.AWAY_GOALS_HIGHER_SEED) {
     return getHigherSeedWinnerTeamId([match.homeTeamId, match.awayTeamId], league, competitionId);
   }
+  if (tieBreaker === PLAYOFF_TIE_BREAKERS.PENALTIES) return getSideWinner(match, match.penaltyHomeGoals, match.penaltyAwayGoals);
   return getSideWinner(match, match.extraTimeHomeGoals, match.extraTimeAwayGoals) ||
     getSideWinner(match, match.penaltyHomeGoals, match.penaltyAwayGoals);
 }
@@ -157,7 +161,7 @@ export function getPlayoffMatchWinnerTeamId(match, options = {}) {
   if (!hasScore(match.homeGoals) || !hasScore(match.awayGoals)) return "";
   const tieBreaker = match.resolutionType === "higher_seed"
     ? PLAYOFF_TIE_BREAKERS.HIGHER_SEED
-    : normalizePlayoffTieBreaker(options.tieBreaker || getTieBreakerForPhase(options.league, match.playoffRound));
+    : normalizePlayoffTieBreaker(options.tieBreaker || getTieBreakerForPhase(options.league, match.playoffRound, match.competitionId));
   return getSideWinner(match, match.homeGoals, match.awayGoals) ||
     getMatchTieBreakerWinner(match, tieBreaker, options.league, options.competitionId || match.competitionId);
 }
@@ -183,11 +187,12 @@ function getAwayGoalsByTeam(matches) {
   return awayGoals;
 }
 
-function getTieBreakerForPhase(league, phaseLabel) {
+function getTieBreakerForPhase(league, phaseLabel, competitionId) {
+  const rules = getCompetitionRules(league, competitionId);
   const phase = getPlayoffPhaseByLabel(phaseLabel);
   const isFinal = phase?.value === "final";
   return normalizePlayoffTieBreaker(
-    isFinal ? league?.rules?.playoffFinalTieBreaker : league?.rules?.playoffTieBreaker,
+    isFinal ? rules.playoffFinalTieBreaker : rules.playoffTieBreaker,
     PLAYOFF_TIE_BREAKERS.EXTRA_TIME_PENALTIES
   );
 }
@@ -212,7 +217,7 @@ export function getPlayoffSheetContext(league, match) {
   const homePosition = ranking.has(match.homeTeamId) ? ranking.get(match.homeTeamId) + 1 : null;
   const awayPosition = ranking.has(match.awayTeamId) ? ranking.get(match.awayTeamId) + 1 : null;
   return {
-    tieBreaker: getTieBreakerForPhase(league, match.playoffRound),
+    tieBreaker: getTieBreakerForPhase(league, match.playoffRound, match.competitionId),
     isDecisive,
     previousFinished,
     homePosition,
@@ -247,7 +252,7 @@ export function getPlayoffMatchupWinnerTeamId(matches, options = {}) {
   const decisiveMatch = matchupMatches.at(-1);
   const tieBreaker = decisiveMatch.resolutionType === "higher_seed"
     ? PLAYOFF_TIE_BREAKERS.HIGHER_SEED
-    : normalizePlayoffTieBreaker(options.tieBreaker || getTieBreakerForPhase(options.league, decisiveMatch.playoffRound));
+    : normalizePlayoffTieBreaker(options.tieBreaker || getTieBreakerForPhase(options.league, decisiveMatch.playoffRound, decisiveMatch.competitionId));
   if (matchupMatches.length === 1) return getPlayoffMatchWinnerTeamId(matchupMatches[0], { ...options, tieBreaker });
 
   const scores = new Map();
@@ -272,6 +277,7 @@ export function getPlayoffMatchupWinnerTeamId(matches, options = {}) {
     return getHigherSeedWinnerTeamId([first[0], second[0]], options.league, options.competitionId || decisiveMatch.competitionId);
   }
 
+  if (tieBreaker === PLAYOFF_TIE_BREAKERS.PENALTIES) return getSideWinner(decisiveMatch, decisiveMatch.penaltyHomeGoals, decisiveMatch.penaltyAwayGoals);
   return getSideWinner(decisiveMatch, decisiveMatch.extraTimeHomeGoals, decisiveMatch.extraTimeAwayGoals) ||
     getSideWinner(decisiveMatch, decisiveMatch.penaltyHomeGoals, decisiveMatch.penaltyAwayGoals);
 }
@@ -280,7 +286,7 @@ export function getPlayoffPhaseStatus(league, competitionId, phaseLabel) {
   const targetCompetitionId = competitionId || getDefaultCompetitionId(league);
   const phase = getPlayoffPhaseByLabel(phaseLabel);
   if (!phase) return null;
-  const tieBreaker = getTieBreakerForPhase(league, phase.label);
+  const tieBreaker = getTieBreakerForPhase(league, phase.label, targetCompetitionId);
   const matches = (league.matches || [])
     .filter((match) => (
       (match.competitionId || targetCompetitionId) === targetCompetitionId &&

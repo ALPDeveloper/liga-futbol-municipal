@@ -24,7 +24,11 @@ CREATE TABLE IF NOT EXISTS competitions (
   status TEXT NOT NULL DEFAULT 'active',
   active_round INTEGER,
   starts_at TEXT,
-  ends_at TEXT
+  ends_at TEXT,
+  football_format TEXT NOT NULL DEFAULT 'football11',
+  rules_json TEXT NOT NULL DEFAULT '{}',
+  source_competition_id TEXT,
+  creation_key TEXT
 );
 
 CREATE TABLE IF NOT EXISTS league_identities (

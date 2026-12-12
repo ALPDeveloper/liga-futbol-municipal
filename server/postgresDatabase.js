@@ -97,7 +97,13 @@ async function runPostgresMigrations(pool) {
       created_at TIMESTAMPTZ
     )
   `);
+  await pool.query(`ALTER TABLE competitions
+    ADD COLUMN IF NOT EXISTS football_format TEXT NOT NULL DEFAULT 'football11',
+    ADD COLUMN IF NOT EXISTS rules_json TEXT NOT NULL DEFAULT '{}',
+    ADD COLUMN IF NOT EXISTS source_competition_id TEXT,
+    ADD COLUMN IF NOT EXISTS creation_key TEXT`);
   await pool.query("ALTER TABLE IF EXISTS teams ADD COLUMN IF NOT EXISTS competition_id TEXT REFERENCES competitions(id) ON DELETE SET NULL");
+  await pool.query("CREATE INDEX IF NOT EXISTS idx_teams_competition_setup ON teams(league_id, competition_id)");
   await pool.query("ALTER TABLE IF EXISTS leagues ADD COLUMN IF NOT EXISTS public_visibility TEXT NOT NULL DEFAULT 'visible'");
   await pool.query("ALTER TABLE IF EXISTS teams ADD COLUMN IF NOT EXISTS assistant_coach TEXT");
   await pool.query("ALTER TABLE IF EXISTS teams ADD COLUMN IF NOT EXISTS address TEXT");
@@ -105,6 +111,7 @@ async function runPostgresMigrations(pool) {
   await pool.query("ALTER TABLE IF EXISTS league_identities ADD COLUMN IF NOT EXISTS logo_url TEXT");
   await pool.query("ALTER TABLE IF EXISTS users ADD COLUMN IF NOT EXISTS phone TEXT");
   await pool.query("ALTER TABLE IF EXISTS players ADD COLUMN IF NOT EXISTS competition_id TEXT REFERENCES competitions(id) ON DELETE SET NULL");
+  await pool.query("CREATE INDEX IF NOT EXISTS idx_players_competition_setup ON players(league_id, competition_id)");
   await pool.query("ALTER TABLE IF EXISTS players ADD COLUMN IF NOT EXISTS photo_url TEXT");
   await pool.query("ALTER TABLE IF EXISTS players ADD COLUMN IF NOT EXISTS photo_authorized BOOLEAN NOT NULL DEFAULT false");
   await pool.query("ALTER TABLE IF EXISTS matches ADD COLUMN IF NOT EXISTS observations TEXT");
@@ -694,7 +701,11 @@ export async function getPostgresStore() {
       status: row.status,
       activeRound: row.active_round,
       startsAt: rowDate(row, "starts_at"),
-      endsAt: rowDate(row, "ends_at")
+      endsAt: rowDate(row, "ends_at"),
+      footballFormat: row.football_format || "football11",
+      rules: JSON.parse(row.rules_json || "{}"),
+      sourceCompetitionId: row.source_competition_id || "",
+      creationKey: row.creation_key || ""
     }));
     const teams = teamRows.rows.map((row) => ({
       id: row.id,
@@ -1145,7 +1156,7 @@ export async function importPostgresStore(store) {
         league.membershipNotes || ""
       ]);
 
-      await insertRows(client, "competitions", ["id", "league_id", "name", "type", "season", "status", "active_round", "starts_at", "ends_at"], (league.competitions || []).map((competition) => [
+      await insertRows(client, "competitions", ["id", "league_id", "name", "type", "season", "status", "active_round", "starts_at", "ends_at", "football_format", "rules_json", "source_competition_id", "creation_key"], (league.competitions || []).map((competition) => [
           competition.id,
           league.id,
           competition.name,
@@ -1154,7 +1165,11 @@ export async function importPostgresStore(store) {
           competition.status || "active",
           Number(competition.activeRound || 0) || null,
           competition.startsAt || "",
-          competition.endsAt || ""
+          competition.endsAt || "",
+          competition.footballFormat || "football11",
+          JSON.stringify(competition.rules || {}),
+          competition.sourceCompetitionId || "",
+          competition.creationKey || ""
         ]), { dateColumns: ["starts_at", "ends_at"] });
 
       await query(client, `

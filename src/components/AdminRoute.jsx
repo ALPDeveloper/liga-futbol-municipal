@@ -1,7 +1,7 @@
+import { saveCompetitionInApi, mergeCompetitionResult, importCompetitionPlayersInApi } from "../lib/competitionApi.js";
 import {
   addLeague,
   addAnnouncement,
-  addCompetition,
   addMediaItem,
   addAppearanceAdjustment,
   addDisciplineAdjustment,
@@ -44,7 +44,6 @@ import {
   updateLeagueRules,
   updateLeagueMembership,
   updateAnnouncement,
-  updateCompetition,
   updateMatch,
   updateMediaItem,
   updatePlayer,
@@ -79,6 +78,22 @@ export function AdminRoute({
   store,
   userListRefreshKey
 }) {
+  async function saveTournament(payload, competitionId = "") {
+    if (!authToken) throw new Error("Inicia sesión para guardar el torneo en el servidor.");
+    const result = await saveCompetitionInApi(authToken, league.id, payload, competitionId);
+    applyApiStore((current) => mergeCompetitionResult(current, league.id, result));
+  }
+
+  async function registerPreviousPlayers(competitionId, assignments) {
+    if (!authToken) throw new Error("Inicia sesión para inscribir jugadores.");
+    const result = await importCompetitionPlayersInApi(authToken, league.id, competitionId, assignments);
+    const ids = new Set(result.players.map((player) => player.id));
+    applyApiStore((current) => ({ ...current, leagues: current.leagues.map((item) => item.id !== league.id ? item : {
+      ...item, players: [...item.players.filter((player) => !ids.has(player.id)), ...result.players]
+    }) }));
+    return result;
+  }
+
   async function resetDemo() {
     if (!import.meta.env.DEV) {
       window.alert("Restaurar demo esta deshabilitado fuera del entorno de desarrollo.");
@@ -424,9 +439,8 @@ export function AdminRoute({
       league={league}
       onAddAnnouncement={(payload) => commit(addAnnouncement(store, league.id, payload))}
       onAddAppearanceAdjustment={(payload) => commit(addAppearanceAdjustment(store, league.id, payload))}
-      onAddCompetition={(payload) => {
-        commit(addCompetition(store, league.id, payload));
-      }}
+      onRegisterPlayers={registerPreviousPlayers}
+      onAddCompetition={(payload) => saveTournament(payload)}
       onAddDisciplineAdjustment={(payload) => commit(addDisciplineAdjustment(store, league.id, payload))}
       onAddDisciplineLink={(payload) => commit(addDisciplineLink(store, league.id, payload))}
       onAddDisciplineReset={(payload) => commit(addDisciplineReset(store, league.id, payload))}
@@ -471,7 +485,7 @@ export function AdminRoute({
       onSetAdminPanel={setAdminPanel}
       onToggleLeague={(leagueId) => commit(toggleLeagueStatus(store, leagueId))}
       onUpdateAnnouncement={(announcementId, payload) => commit(updateAnnouncement(store, league.id, announcementId, payload))}
-      onUpdateCompetition={(competitionId, payload) => commit(updateCompetition(store, league.id, competitionId, payload))}
+      onUpdateCompetition={(competitionId, payload) => saveTournament(payload, competitionId)}
       onUpdateLeagueMembership={(leagueId, payload) => commit(updateLeagueMembership(store, leagueId, payload))}
       onUpdateMatch={updateMatchFromPanel}
       onUpdateMediaItem={(mediaId, payload) => commit(updateMediaItem(store, league.id, mediaId, payload))}

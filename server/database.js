@@ -250,6 +250,14 @@ function runMigrations() {
     db.prepare("ALTER TABLE competitions ADD COLUMN active_round INTEGER").run();
   }
 
+  if (competitionColumns.length) {
+    for (const [name, definition] of Object.entries({ football_format: "TEXT NOT NULL DEFAULT 'football11'", rules_json: "TEXT NOT NULL DEFAULT '{}'", source_competition_id: "TEXT", creation_key: "TEXT" })) {
+      if (!competitionColumns.includes(name)) db.exec(`ALTER TABLE competitions ADD COLUMN ${name} ${definition}`);
+    }
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS idx_teams_competition_setup ON teams(league_id, competition_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_players_competition_setup ON players(league_id, competition_id)");
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS competitions (
       id TEXT PRIMARY KEY,
@@ -796,7 +804,11 @@ export function getStore() {
       status: row.status,
       activeRound: row.active_round,
       startsAt: row.starts_at,
-      endsAt: row.ends_at
+      endsAt: row.ends_at,
+      footballFormat: row.football_format || "football11",
+      rules: JSON.parse(row.rules_json || "{}"),
+      sourceCompetitionId: row.source_competition_id || "",
+      creationKey: row.creation_key || ""
     }));
     const teams = db.prepare("SELECT * FROM teams WHERE league_id = ? ORDER BY name").all(leagueRow.id).map((row) => ({
       id: row.id,
@@ -1175,8 +1187,8 @@ export function importStore(store) {
 
       for (const competition of league.competitions || []) {
         db.prepare(`
-          INSERT INTO competitions (id, league_id, name, type, season, status, active_round, starts_at, ends_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO competitions (id, league_id, name, type, season, status, active_round, starts_at, ends_at, football_format, rules_json, source_competition_id, creation_key)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         competition.id,
         league.id,
@@ -1186,7 +1198,11 @@ export function importStore(store) {
         competition.status || "active",
         Number(competition.activeRound || 0) || null,
         competition.startsAt || "",
-        competition.endsAt || ""
+        competition.endsAt || "",
+        competition.footballFormat || "football11",
+        JSON.stringify(competition.rules || {}),
+        competition.sourceCompetitionId || "",
+        competition.creationKey || ""
       );
       }
 

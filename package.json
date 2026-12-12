@@ -43,7 +43,7 @@
     "import:postgres": "node scripts/import-postgres-store.js",
     "preview": "vite preview --host 127.0.0.1",
     "preview:lan": "vite preview --host 0.0.0.0",
-    "test": "node scripts/domain-smoke-test.js && node scripts/playoff-table-resolution-smoke-test.js && node scripts/referee-workflow-smoke-test.js && node scripts/referee-self-assignment-smoke-test.js && node scripts/team-participation-playoff-smoke-test.js && node scripts/admin-participation-smoke-test.js && node scripts/live-clock-smoke-test.js && node scripts/access-request-role-smoke-test.js && node scripts/image-upload-guard-smoke-test.js"
+    "test": "node scripts/competition-setup-smoke-test.js && node scripts/domain-smoke-test.js && node scripts/playoff-table-resolution-smoke-test.js && node scripts/referee-workflow-smoke-test.js && node scripts/referee-self-assignment-smoke-test.js && node scripts/team-participation-playoff-smoke-test.js && node scripts/admin-participation-smoke-test.js && node scripts/live-clock-smoke-test.js && node scripts/access-request-role-smoke-test.js && node scripts/image-upload-guard-smoke-test.js"
   },
   "dependencies": {
     "better-sqlite3": "^12.10.0",

@@ -1,3 +1,4 @@
+import { getCompetitionRules } from "../lib/competitionRules.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import alpLogo from "../../assets/alp-logo.png";
 import stadiumHero from "../../assets/public-home-stadium.jpg";
@@ -125,7 +126,7 @@ function getTournamentChampionHighlight(league, competition) {
       String(a.time || "").localeCompare(String(b.time || ""))
     ));
   if (!finalMatches.length || finalMatches.some((match) => !["finished", "walkover"].includes(match.status || ""))) return null;
-  const championTeamId = getPlayoffMatchupWinnerTeamId(finalMatches, { league, competitionId, tieBreaker: league.rules?.playoffFinalTieBreaker });
+  const championTeamId = getPlayoffMatchupWinnerTeamId(finalMatches, { league, competitionId, tieBreaker: getCompetitionRules(league, competitionId).playoffFinalTieBreaker });
   const champion = championTeamId ? getTeam(league, championTeamId) : null;
   if (!champion) return null;
   const competitionName = competition?.name || league.name;
@@ -1295,12 +1296,7 @@ function PublicMoreHub({
       date: new Date().toISOString().slice(0, 10),
       body: "La liga informa que los horarios y canchas de la siguiente jornada se mantendrán sujetos a validación oficial. Revisa Partidos antes de asistir."
     }];
-  const moreRuleItems = [
-    { label: "Default", value: `${rules.forfeitGoalsFor ?? 3}-${rules.forfeitGoalsAgainst ?? 0} · ${rules.forfeitPoints ?? 3} pts` },
-    { label: "Amarillas", value: `${yellowLimit} = suspensión` },
-    { label: "Rojas", value: `${rules.defaultRedSuspensionMatches ?? 1} partido base` },
-    { label: "Disciplina", value: (rules.disciplineScope || "competition") === "league" ? "Toda la liga" : "Por torneo" }
-  ];
+  const moreRuleItems = buildPublicRuleItems(rules);
 
   function handleLegalClick(event, targetPath = legalPath) {
     if (!onNavigate) return;
@@ -1460,11 +1456,21 @@ function buildPublicRuleItems(rules = {}) {
   const playoffQualifiers = Number(rules.playoffQualifiers ?? 8);
   const minimumPlayoffAppearances = Number(rules.minimumPlayoffAppearances ?? 0);
   const items = [
+    ...(rules.playersOnField ? [
+      { label: "Modalidad", value: `Fútbol ${rules.playersOnField} · mínimo ${rules.minPlayers} jugadores` },
+      { label: "Duración", value: `2 tiempos de ${rules.periodMinutes} min · descanso ${rules.halftimeMinutes} min` },
+      { label: "Puntos", value: `Victoria ${rules.winPoints} · empate ${rules.drawPoints} · derrota ${rules.lossPoints}` },
+      { label: "Cambios", value: `${rules.substitutions === "unlimited" ? "Ilimitados" : "Limitados según acuerdos"} · ${rules.reentry === "yes" ? "con" : "sin"} reingreso` },
+      { label: "Cancha", value: `${rules.offside === "no" ? "Sin" : "Con"} fuera de lugar · banda con ${rules.throwIn === "feet" ? "el pie" : "las manos"} · balón ${rules.ballSize}` },
+      { label: "Reanudaciones", value: `${rules.restartDistance} m de distancia${rules.restartSeconds ? ` · ${rules.restartSeconds} segundos` : ""}` }
+    ] : []),
     { label: "Default", value: `${withdrawalPolicy} · ${rules.forfeitPoints ?? 3} pts` },
     { label: "Amarillas", value: `${rules.yellowSuspensionLimit ?? 3} tarjetas = suspensión` },
     { label: "Rojas", value: `${rules.defaultRedSuspensionMatches ?? 1} partido(s) base` },
     { label: "Disciplina", value: disciplineScope },
     { label: "Liguilla", value: playoffQualifiers > 0 ? `${playoffQualifiers} clasificado(s)` : "Sin liguilla configurada" },
+    { label: "Desempate en eliminatorias", value: PLAYOFF_TIE_BREAKER_OPTIONS.find((option) => option.value === rules.playoffTieBreaker)?.label || "Tiempo extra / penales" },
+    { label: "Desempate en la final", value: PLAYOFF_TIE_BREAKER_OPTIONS.find((option) => option.value === rules.playoffFinalTieBreaker)?.label || "Tiempo extra / penales" },
     { label: "Elegibilidad", value: minimumPlayoffAppearances > 0 ? `${minimumPlayoffAppearances} PJ mínimo` : "Sin mínimo de partidos" }
   ];
   if (rules.notes) items.push({ label: "Notas", value: rules.notes });
