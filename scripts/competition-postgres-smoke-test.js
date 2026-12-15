@@ -15,7 +15,7 @@ Object.assign(process.env, { DATABASE_PROVIDER: "postgres", DATABASE_URL: "postg
 const pg = new PGlite();
 const { postgresPool, initializePostgresDatabase, getPostgresStore, importPostgresStore } = await import("../server/postgresDatabase.js");
 const { db } = await import("../server/database.js");
-const { saveCompetitionData, importCompetitionPlayersData } = await import("../server/competitionData.js");
+const { saveCompetitionData, importCompetitionPlayersData, createCompetitionTeamData } = await import("../server/competitionData.js");
 // Execute the real production SQL on the embedded PostgreSQL engine.
 const localQuery = (text, params) => pg.query(text, params);
 postgresPool.query = localQuery;
@@ -50,7 +50,24 @@ try {
   await assert.rejects(saveCompetitionData({ leagueId: "l", payload: invalid }), /forced failure/);
   assert.equal((await pg.query("SELECT count(*)::int AS n FROM competitions WHERE id=$1", [invalid.id])).rows[0].n, 0);
   await pg.exec("DROP TRIGGER reject_test_team ON teams; DROP FUNCTION reject_test_team();");
+  const teamPayload = { id: `team-${crypto.randomUUID()}`, competitionId: 'old', name: 'Nuevo equipo', colors: '#123456' };
+  const teamResult = await createCompetitionTeamData({ leagueId: 'l', payload: teamPayload });
+  assert.equal(teamResult.team.name, 'NUEVO EQUIPO');
+  assert.equal((await createCompetitionTeamData({ leagueId: 'l', payload: teamPayload })).replayed, true);
+  await assert.rejects(createCompetitionTeamData({ leagueId: 'l', payload: { ...teamPayload, name: 'Otro' } }), /otros datos/);
+  await pg.exec("INSERT INTO matches(id,league_id,competition_id,round,home_team_id,away_team_id) VALUES ('m','l','old',1,'t','t'); INSERT INTO match_participations(id,league_id,match_id,team_id) VALUES ('mp','l','m','t'); INSERT INTO match_participation_players(id,match_participation_id,player_id,player_name_snapshot) VALUES ('mpp','mp','p','JUGADOR ORIGINAL');");
   const snapshot = await getPostgresStore();
+  await importPostgresStore(snapshot);
+  await importPostgresStore(snapshot);
+  assert.equal((await pg.query("SELECT count(*)::int AS n FROM match_participation_players")).rows[0].n, 1);
+  const withoutReports = structuredClone(snapshot);
+  withoutReports.leagues[0].matchParticipations = [];
+  await importPostgresStore(withoutReports);
+  assert.equal((await pg.query("SELECT count(*)::int AS n FROM match_participation_players")).rows[0].n, 1);
+  const editedReport = structuredClone(snapshot);
+  editedReport.leagues[0].matchParticipations[0].players = [];
+  await importPostgresStore(editedReport);
+  assert.equal((await pg.query("SELECT count(*)::int AS n FROM match_participation_players")).rows[0].n, 0);
   await importPostgresStore(snapshot);
   const restored = await getPostgresStore();
   assert.deepEqual(restored.leagues[0].competitions, snapshot.leagues[0].competitions);

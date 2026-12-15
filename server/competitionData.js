@@ -222,3 +222,38 @@ export async function importCompetitionPlayersData({ leagueId, competitionId, as
   if (!Array.isArray(assignments) || !assignments.length || assignments.length > 128 || assignments.some((item) => !item || typeof item.playerId !== "string" || typeof item.teamId !== "string" || !item.playerId || !item.teamId || item.playerId.length > 150 || item.teamId.length > 150) || new Set(assignments.map((item) => item.playerId)).size !== assignments.length) fail("Selecciona entre 1 y 128 jugadores distintos y su equipo destino.");
   return { players: await executePlan(importPlayersPlan(leagueId, competitionId, assignments)) };
 }
+
+export async function createCompetitionTeamData({ leagueId, payload }) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) fail("Datos de equipo inválidos.");
+  if (typeof payload.id !== "string" || !/^team-[0-9a-f-]{36}$/i.test(payload.id)) fail("Identificador de operación inválido.");
+  if (typeof payload.competitionId !== "string" || !payload.competitionId || payload.competitionId.length > 150) fail("Selecciona el torneo del equipo.");
+  const optional = (value, label, max) => {
+    if (value == null || value === "") return "";
+    if (typeof value !== "string" || value.trim().length > max) fail(`${label}: máximo ${max} caracteres.`);
+    return value.trim();
+  };
+  const logoUrl = optional(payload.logoUrl, "Escudo", 4096);
+  if (logoUrl && !/^https?:\/\//i.test(logoUrl) && !/^\/(?!\/)/.test(logoUrl)) fail("Carga el escudo antes de guardar el equipo.");
+  const data = { id: payload.id, competitionId: payload.competitionId, name: shortText(payload.name, "Nombre del equipo"),
+    coach: optional(payload.coach, "Entrenador", 160).toUpperCase(), assistantCoach: optional(payload.assistantCoach, "Auxiliar", 160).toUpperCase(),
+    address: optional(payload.address, "Sede", 300).toUpperCase(), colors: optional(payload.colors, "Color", 80), logoUrl };
+  return executePlan(createTeamPlan(leagueId, data));
+}
+
+function* createTeamPlan(leagueId, data) {
+  const [league] = yield sql(`SELECT id, status FROM leagues WHERE id=$1${isPostgres ? " FOR UPDATE" : ""}`, [leagueId]);
+  if (!league || league.status !== "active") fail("Liga no encontrada o suspendida.", 404);
+  const [competition] = yield sql("SELECT id, status FROM competitions WHERE id=$1 AND league_id=$2", [data.competitionId, leagueId]);
+  if (!competition || competition.status === "archived") fail("Selecciona un torneo operativo de esta liga.");
+  const [existing] = yield sql("SELECT * FROM teams WHERE id=$1", [data.id]);
+  if (existing) {
+    if (existing.league_id !== leagueId) fail("Equipo no disponible.", 404);
+    const team = teamFromRow(existing);
+    if (Object.entries(data).some(([key, value]) => team[key] !== value)) fail("La operación ya se usó con otros datos. Revisa el equipo antes de reintentar.", 409);
+    return { team, replayed: true };
+  }
+  const [row] = yield sql(`INSERT INTO teams (id,league_id,competition_id,name,coach,assistant_coach,address,colors,logo_url,status)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'active') RETURNING *`,
+  [data.id,leagueId,data.competitionId,data.name,data.coach,data.assistantCoach,data.address,data.colors,data.logoUrl]);
+  return { team: teamFromRow(row), replayed: false };
+}

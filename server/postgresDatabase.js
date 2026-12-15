@@ -1425,6 +1425,7 @@ export async function importPostgresStore(store) {
     const playerIds = new Set((await query(client, "SELECT id FROM players")).rows.map((player) => player.id));
     const rosterIds = new Set((await query(client, "SELECT id FROM match_rosters")).rows.map((roster) => roster.id));
     const participationIds = new Set((await query(client, "SELECT id FROM match_participations")).rows.map((participation) => participation.id));
+    const importedParticipationIds = new Set(participationIds);
     const restoredSessionIds = new Set();
     const restoredReportIds = new Set();
 
@@ -1464,6 +1465,9 @@ export async function importPostgresStore(store) {
       "id", "match_participation_id", "player_id", "player_name_snapshot",
       "player_number_snapshot", "player_photo_snapshot", "created_at"
     ], preservedMatchParticipationPlayers
+      // Players for incoming participations were already written above. Only
+      // restore children of preserved reports, keeping edited rosters exact.
+      .filter((player) => !importedParticipationIds.has(player.match_participation_id))
       .filter((player) => participationIds.has(player.match_participation_id) && playerIds.has(player.player_id))
       .map((player) => [
         player.id,

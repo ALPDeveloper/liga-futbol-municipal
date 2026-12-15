@@ -1,4 +1,6 @@
 import { saveCompetitionInApi, mergeCompetitionResult, importCompetitionPlayersInApi } from "../lib/competitionApi.js";
+import { useRef } from "react";
+import { createTeamInApi } from "../lib/teamApi.js";
 import {
   addLeague,
   addAnnouncement,
@@ -12,7 +14,6 @@ import {
   addPlayerInjury,
   addPlayerSanction,
   addSponsor,
-  addTeam,
   addTeamAffiliation,
   addVenue,
   advancePlayoffPhase,
@@ -78,6 +79,19 @@ export function AdminRoute({
   store,
   userListRefreshKey
 }) {
+  const teamOperation = useRef(null);
+  async function createTeamFromPanel(payload) {
+    if (!authToken) throw new Error("Inicia sesión para guardar el equipo en el servidor.");
+    const signature = JSON.stringify([league.id, payload]);
+    if (teamOperation.current?.signature !== signature) teamOperation.current = { signature, id: `team-${crypto.randomUUID()}` };
+    const result = await createTeamInApi(authToken, league.id, { ...payload, id: teamOperation.current.id });
+    applyApiStore((current) => ({ ...current, leagues: current.leagues.map((item) => item.id !== league.id ? item : {
+      ...item, teams: [...item.teams.filter((team) => team.id !== result.team.id), result.team]
+    }) }));
+    teamOperation.current = null;
+    setApiStatus("connected");
+    return result;
+  }
   async function saveTournament(payload, competitionId = "") {
     if (!authToken) throw new Error("Inicia sesión para guardar el torneo en el servidor.");
     const result = await saveCompetitionInApi(authToken, league.id, payload, competitionId);
@@ -450,9 +464,7 @@ export function AdminRoute({
       onAddPlayer={createPlayerFromPanel}
       onAddPlayerInjury={(payload) => commit(addPlayerInjury(store, league.id, payload))}
       onAddSponsor={(leagueId, payload) => commit(addSponsor(store, leagueId, payload))}
-      onAddTeam={(payload) => {
-        commit(addTeam(store, league.id, payload));
-      }}
+      onAddTeam={createTeamFromPanel}
       onAddTeamAffiliation={(payload) => commit(addTeamAffiliation(store, league.id, payload))}
       onAddVenue={(payload) => commit(addVenue(store, league.id, payload))}
       onDeleteAnnouncement={(announcementId) => commit(deleteAnnouncement(store, league.id, announcementId))}

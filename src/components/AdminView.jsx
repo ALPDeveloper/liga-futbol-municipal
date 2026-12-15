@@ -5211,6 +5211,8 @@ function AnnouncementsPanel({ league, onAddAnnouncement, onDeleteAnnouncement, o
 }
 
 function CapturePanel({ allowedModes = null, authToken, league, onAddMatch, onAddPlayer, onAddTeam, onAdvancePlayoffPhase, onGenerateSchedule, onGeneratePlayoffBracket }) {
+  const teamSavingRef = useRef(false);
+  const [teamSaving, setTeamSaving] = useState(false);
   const allowedModeSet = allowedModes ? new Set(allowedModes) : null;
   const [captureMode, setCaptureMode] = useState(allowedModes?.[0] || "team");
   const [matchStage, setMatchStage] = useState("regular");
@@ -5347,6 +5349,9 @@ function CapturePanel({ allowedModes = null, authToken, league, onAddMatch, onAd
 
   async function submitTeam(event) {
     event.preventDefault();
+    if (teamSavingRef.current) return;
+    teamSavingRef.current = true;
+    setTeamSaving(true);
     const form = event.currentTarget;
     setCaptureError("");
     setCaptureNotice("");
@@ -5361,6 +5366,9 @@ function CapturePanel({ allowedModes = null, authToken, league, onAddMatch, onAd
       const message = error.message || "No se pudo registrar el equipo.";
       setCaptureError(message);
       showAdminAlert(message, "error");
+    } finally {
+      teamSavingRef.current = false;
+      setTeamSaving(false);
     }
   }
 
@@ -5472,7 +5480,7 @@ function CapturePanel({ allowedModes = null, authToken, league, onAddMatch, onAd
                 <label>Color uniforme<input name="colors" type="color" defaultValue="#0f766e" /></label>
                 <label>Escudo<input name="logoFile" type="file" accept={IMAGE_UPLOAD_ACCEPT} /></label>
               </div>
-              <button className="primary" type="submit">Agregar equipo</button>
+              <button className="primary" type="submit" disabled={teamSaving}>{teamSaving ? "Guardando equipo…" : "Agregar equipo"}</button>
             </form>
           )}
 

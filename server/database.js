@@ -1581,6 +1581,7 @@ export function importStore(store) {
     const playerIds = new Set(db.prepare("SELECT id FROM players").all().map((player) => player.id));
     const rosterIds = new Set(db.prepare("SELECT id FROM match_rosters").all().map((roster) => roster.id));
     const participationIds = new Set(db.prepare("SELECT id FROM match_participations").all().map((participation) => participation.id));
+    const importedParticipationIds = new Set(participationIds);
     const restoredSessionIds = new Set();
     const restoredReportIds = new Set();
 
@@ -1617,6 +1618,7 @@ export function importStore(store) {
     }
 
     for (const player of preservedMatchParticipationPlayers) {
+      if (importedParticipationIds.has(player.match_participation_id)) continue;
       if (!participationIds.has(player.match_participation_id) || !playerIds.has(player.player_id)) continue;
       db.prepare(`
         INSERT OR IGNORE INTO match_participation_players (

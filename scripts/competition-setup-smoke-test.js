@@ -179,6 +179,17 @@ try {
     assert.equal(db.prepare("SELECT count(*) AS n FROM competitions WHERE id=?").get(failedRoster.id).n, 0);
     assert.equal(db.prepare("SELECT count(*) AS n FROM teams").get().n, beforeFailedCopy);
   } finally { db.exec("DROP TRIGGER fail_roster_for_test"); }
+  const teamRoute = `/leagues/${league.id}/teams`;
+  const teamPayload = { id: `team-${crypto.randomUUID()}`, competitionId: 'old', name: 'Alta directa', colors: '#123456' };
+  await api(teamRoute, { method: 'POST', body: teamPayload, status: 401 });
+  await api(teamRoute, { method: 'POST', token: refereeToken, body: teamPayload, status: 403 });
+  await api('/leagues/foreign/teams', { method: 'POST', token, body: teamPayload, status: 403 });
+  await api(teamRoute, { method: 'POST', token, body: { ...teamPayload, competitionId: 'foreign-c' }, status: 400 });
+  await api(teamRoute, { method: 'POST', token, body: { ...teamPayload, logoUrl: 'javascript:alert(1)' }, status: 400 });
+  const teamResponses = await Promise.all([1,2].map(() => fetch(`${apiBase}${teamRoute}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify(teamPayload) })));
+  assert.deepEqual(teamResponses.map(r => r.status).sort(), [200,201]);
+  assert.equal(db.prepare('SELECT count(*) AS n FROM teams WHERE id=?').get(teamPayload.id).n, 1);
+  await api(teamRoute, { method: 'POST', token, body: { ...teamPayload, name: 'Diferente' }, status: 409 });
   const finalStore = await getStoreData();
   const finalLeague = finalStore.leagues.find((item) => item.id === league.id);
   assert.deepEqual(finalLeague.players.find((player) => player.id === "p"), before.players[0]);

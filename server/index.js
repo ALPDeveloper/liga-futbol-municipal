@@ -1,4 +1,4 @@
-import { saveCompetitionData, importCompetitionPlayersData } from "./competitionData.js";
+import { saveCompetitionData, importCompetitionPlayersData, createCompetitionTeamData } from "./competitionData.js";
 import { getCompetitionRules, competitionRuleSummary } from "../src/lib/competitionRules.js";
 import "./env.js";
 import cors from "cors";
@@ -2527,6 +2527,20 @@ async function saveTournamentRoute(request, response) {
 }
 app.post("/api/leagues/:leagueId/competitions", requireAuth, saveTournamentRoute);
 app.patch("/api/leagues/:leagueId/competitions/:competitionId", requireAuth, saveTournamentRoute);
+
+app.post("/api/leagues/:leagueId/teams", requireAuth, async (request, response) => {
+  const { leagueId } = request.params;
+  if (!hasAdminPermission(request.user, leagueId, "teams")) return response.status(403).json({ error: "No puedes registrar equipos en esta liga." });
+  try {
+    const result = await createCompetitionTeamData({ leagueId, payload: request.body });
+    clearPublicCache();
+    if (!result.replayed) await logAudit({ user: request.user, leagueId, action: "team_create", entityType: "team", entityId: result.team.id, detail: result.team.name });
+    response.status(result.replayed ? 200 : 201).json(result);
+  } catch (error) {
+    if (!error.status) console.error("No se pudo registrar equipo:", error);
+    response.status(error.status || 500).json({ error: error.status ? error.message : "No se pudo guardar el equipo. Intenta nuevamente." });
+  }
+});
 
 app.post("/api/leagues/:leagueId/competitions/:competitionId/players/import", requireAuth, async (request, response) => {
   const { leagueId, competitionId } = request.params;

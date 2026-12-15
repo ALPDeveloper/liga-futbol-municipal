@@ -31,6 +31,7 @@ Puntos, defaults, disciplina, requisitos de participación y desempates se integ
 ## Persistencia y seguridad
 
 - API específica: `POST /api/leagues/:leagueId/competitions` y `PATCH /api/leagues/:leagueId/competitions/:competitionId`.
+- Alta de equipos: `POST /api/leagues/:leagueId/teams`. Requiere permiso de equipos, valida el torneo de destino y guarda una sola fila con reintentos idempotentes. La pantalla confirma el alta después de recibir la respuesta del servidor y bloquea envíos simultáneos.
 - Inscripción reutilizada: `POST /api/leagues/:leagueId/competitions/:competitionId/players/import`. Requiere permiso de jugadores; también se exige ese permiso al copiar plantillas. Valida origen en la misma liga, destino en otro torneo operativo y equipos activos. La inscripción usa un identificador estable por origen/destino para soportar reintentos sin duplicados.
 - Requiere sesión, acceso a la liga y permiso de configuración. Valida pertenencia del torneo y equipos, fechas, formatos, límites y una lista permitida de reglas.
 - Crea el torneo y sus equipos dentro de una sola transacción. PostgreSQL bloquea la fila de la liga durante esa operación y limita el tiempo de cada consulta a diez segundos.
@@ -40,6 +41,8 @@ Puntos, defaults, disciplina, requisitos de participación y desempates se integ
 - El esquema PostgreSQL crea `users` antes de las tablas que la referencian, permitiendo inicializar una base nueva.
 
 La optimización corresponde a este flujo. Otras operaciones existentes todavía usan el almacén completo de la aplicación; este cambio no constituye una optimización global de todos los módulos.
+
+La importación general distingue las participaciones recibidas de las preservadas: restaura solamente los jugadores de actas omitidas, evitando claves duplicadas y respetando las plantillas editadas. La regresión se verifica en PostgreSQL con dos importaciones consecutivas, preservación de actas omitidas y eliminación de participantes de un acta recibida.
 
 ## Validación
 
