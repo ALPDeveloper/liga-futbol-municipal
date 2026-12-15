@@ -6,7 +6,7 @@ import ligatecLogo from "../assets/ligatec-logo.png";
 import heroImage from "../assets/league-hero.webp";
 import { DEFAULT_IDENTITY } from "./data/defaultIdentity.js";
 import { getCurrentLeague, normalizeStore } from "./lib/domain.js";
-import { loadStore, saveStore } from "./lib/storage.js";
+import { loadStore, saveStore, reconcileApiStore } from "./lib/storage.js";
 import { clearAuth, isAuthRemembered, loadAuth, saveAuth } from "./lib/authStorage.js";
 import { fetchPublicLiveState, fetchSessionFromApi, fetchStoreFromApi, loginWithApi, loginWithGoogleApi, persistStoreToApi } from "./lib/api.js";
 import { IntroAnimation } from "./components/IntroAnimation.jsx";
@@ -1634,7 +1634,7 @@ function App() {
 
   function applyApiStore(apiStore) {
     setStore((current) => {
-      const normalized = normalizeStore(typeof apiStore === "function" ? apiStore(current) : apiStore);
+      const normalized = reconcileApiStore(current, apiStore);
       saveStore(normalized);
       return normalized;
     });

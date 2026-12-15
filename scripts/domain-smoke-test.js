@@ -1,5 +1,18 @@
 import assert from "node:assert/strict";
 import { seedData } from "../src/data/seedData.js";
+import { reconcileApiStore } from "../src/lib/storage.js";
+
+{
+  const first = { ...structuredClone(seedData.leagues[0]), id: "first" };
+  const second = { ...structuredClone(seedData.leagues[0]), id: "second" };
+  const current = { currentLeagueId: "second", leagues: [first, second] };
+  const refreshed = { currentLeagueId: "first", leagues: [first, { ...second, name: "Updated after player registration" }] };
+  const result = reconcileApiStore(current, refreshed);
+  assert.equal(result.currentLeagueId, "second", "A player registration must keep the operator in the selected league");
+  assert.equal(result.leagues.find((league) => league.id === "second").name, refreshed.leagues[1].name.toUpperCase());
+  assert.equal(reconcileApiStore(current, { currentLeagueId: "first", leagues: [first] }).currentLeagueId, "first", "Removed or inaccessible leagues must not remain selected");
+  assert.equal(reconcileApiStore(current, () => refreshed).currentLeagueId, "first", "Explicit client transitions retain their selection");
+}
 import { sanitizePublicStore, scopeStoreForUser } from "../server/security.js";
 import {
   addCompetition,
